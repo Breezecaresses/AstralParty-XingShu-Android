@@ -9,6 +9,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import static org.junit.Assert.*;
@@ -145,5 +146,38 @@ public final class CoreRuntimeSpecTest {
         }
         assertNull(CoreRuntimeSpec.loadDiskCache(filesDir, 100));
         assertFalse(new File(filesDir, CoreRuntimeSpec.CACHE_FILE_NAME).exists());
+    }
+
+    @Test public void parsesOfficialModulesAndRejectsInvalidIds() throws Exception {
+        Map<String, Object> m = validManifestMap();
+        Map<String, Object> modA = new LinkedHashMap<>();
+        modA.put("id", "hand-monitor");
+        modA.put("name", "手牌监视");
+        modA.put("description", "desc a");
+        modA.put("group", "对局信息");
+        Map<String, Object> modB = new LinkedHashMap<>();
+        modB.put("id", "lazy-helper");
+        modB.put("name", "懒人助手");
+        modB.put("description", "desc b");
+        modB.put("group", "快捷与娱乐");
+        m.put("officialModules", Arrays.asList(modA, modB));
+
+        CoreRuntimeSpec spec = CoreRuntimeSpec.parseAndValidate(MiniJson.stringify(m), "remote");
+        assertEquals(2, spec.officialModules.size());
+        assertEquals("lazy-helper", spec.officialModules.get(1).id);
+        assertEquals("快捷与娱乐", spec.officialModules.get(1).group);
+
+        CoreRuntimeSpec roundTrip = CoreRuntimeSpec.parseAndValidate(spec.toCanonicalJson(), "cache");
+        assertEquals(spec.officialModules, roundTrip.officialModules);
+
+        CoreRuntimeSpec omitted = CoreRuntimeSpec.parseAndValidate(MiniJson.stringify(validManifestMap()), "remote");
+        assertEquals(Collections.emptyList(), omitted.officialModules);
+
+        Map<String, Object> badModManifest = validManifestMap();
+        Map<String, Object> badMod = new LinkedHashMap<>();
+        badMod.put("id", "../evil");
+        badMod.put("name", "Evil");
+        badModManifest.put("officialModules", Collections.singletonList(badMod));
+        assertRejected(badModManifest, "invalid official module id");
     }
 }

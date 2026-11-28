@@ -284,7 +284,7 @@ private fun LoaderRuntimeEnvCard(
                 )
                 StatusMetricTile(
                     title = "官方功能模组",
-                    value = "$enabledModulesCount / ${OfficialModulesCatalog.ALL.size} 项",
+                    value = "$enabledModulesCount / ${controller.officialModules.size} 项",
                     modifier = Modifier.weight(1f),
                 )
                 StatusMetricTile(
@@ -386,7 +386,7 @@ private fun LoaderRuntimeEnvCard(
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = "默认纯净启动原版；需开启悬浮球、${OfficialModulesCatalog.ALL.size} 项星枢功能或局内开房时，前往「模组」页按需安装核心插件。",
+                        text = "默认纯净启动原版；需开启悬浮球、${controller.officialModules.size} 项星枢功能或局内开房时，前往「模组」页按需安装核心插件。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),

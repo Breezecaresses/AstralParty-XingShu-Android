@@ -826,6 +826,9 @@ final class InstallerEngine {
         if ("auto-social".equals(id)) {
             return Arrays.asList("quick-thanks", "avatar-praise", "star-coin-shop", "settlement-capture", "settlement-screenshot");
         }
+        if ("lazy-helper".equals(id)) {
+            return Arrays.asList("star-coin-shop");
+        }
         return Collections.emptyList();
     }
 

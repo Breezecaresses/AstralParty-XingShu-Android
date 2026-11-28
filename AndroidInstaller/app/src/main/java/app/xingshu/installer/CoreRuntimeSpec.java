@@ -16,6 +16,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Pattern;
 import javax.net.ssl.HttpsURLConnection;
 
@@ -41,6 +42,37 @@ final class CoreRuntimeSpec {
     private static final Pattern SAFE_BUNDLE_REL = Pattern.compile(
         "com\\.unity\\.addressables/AssetBundles/[0-9a-f]{32}/[0-9a-f]{32}/__data");
     private static final Pattern SHA256_LOWER = Pattern.compile("[0-9a-f]{64}");
+    private static final Pattern SAFE_MODULE_ID = Pattern.compile("[a-z0-9-]{2,48}");
+
+    static final class OfficialModuleSpec {
+        final String id;
+        final String name;
+        final String description;
+        final String group;
+
+        OfficialModuleSpec(String id, String name, String description, String group) {
+            this.id = id;
+            this.name = name;
+            this.description = description;
+            this.group = group;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof OfficialModuleSpec)) return false;
+            OfficialModuleSpec that = (OfficialModuleSpec) o;
+            return Objects.equals(id, that.id)
+                && Objects.equals(name, that.name)
+                && Objects.equals(description, that.description)
+                && Objects.equals(group, that.group);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(id, name, description, group);
+        }
+    }
 
     private static CoreRuntimeSpec cachedSpec;
     private static long cachedExpiryMs;
@@ -59,6 +91,7 @@ final class CoreRuntimeSpec {
     final long vanillaSize;
     final List<String> previousHashes;
     final Map<String, String> previousVersions;
+    final List<OfficialModuleSpec> officialModules;
     final String source;
 
     private CoreRuntimeSpec(
@@ -76,6 +109,7 @@ final class CoreRuntimeSpec {
             long vanillaSize,
             List<String> previousHashes,
             Map<String, String> previousVersions,
+            List<OfficialModuleSpec> officialModules,
             String source) {
         this.runtimeVersion = runtimeVersion;
         this.gameVersion = gameVersion;
@@ -91,6 +125,7 @@ final class CoreRuntimeSpec {
         this.vanillaSize = vanillaSize;
         this.previousHashes = previousHashes;
         this.previousVersions = previousVersions;
+        this.officialModules = officialModules;
         this.source = source;
     }
 
@@ -121,6 +156,7 @@ final class CoreRuntimeSpec {
             PayloadSpec.VANILLA_SIZE,
             Collections.unmodifiableList(new ArrayList<>(prev)),
             Collections.emptyMap(),
+            Collections.emptyList(),
             "embedded"
         );
     }
@@ -210,6 +246,8 @@ final class CoreRuntimeSpec {
             }
         }
 
+        List<OfficialModuleSpec> officialModules = parseOfficialModules(root.get("officialModules"));
+
         String resolvedSource = (source == null || source.isEmpty()) ? "remote" : source;
         return new CoreRuntimeSpec(
             runtimeVersion,
@@ -226,8 +264,48 @@ final class CoreRuntimeSpec {
             vanillaSize,
             Collections.unmodifiableList(new ArrayList<>(prev)),
             Collections.unmodifiableMap(prevVersions),
+            Collections.unmodifiableList(officialModules),
             resolvedSource
         );
+    }
+
+    private static List<OfficialModuleSpec> parseOfficialModules(Object raw) throws IOException {
+        if (raw == null) {
+            return Collections.emptyList();
+        }
+        if (!(raw instanceof List<?>)) {
+            throw new IOException("核心组件官方模块清单格式无效");
+        }
+        List<?> list = (List<?>) raw;
+        if (list.size() > 128) {
+            throw new IOException("核心组件官方模块数量超出上限");
+        }
+        List<OfficialModuleSpec> out = new ArrayList<>();
+        LinkedHashSet<String> seen = new LinkedHashSet<>();
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?>)) {
+                throw new IOException("核心组件官方模块条目必须为对象");
+            }
+            @SuppressWarnings("unchecked")
+            Map<String, Object> m = (Map<String, Object>) item;
+            String id = MiniJson.stringField(m, "id").trim().toLowerCase(Locale.ROOT);
+            String name = MiniJson.stringField(m, "name").trim();
+            String description = MiniJson.stringField(m, "description").trim();
+            String group = MiniJson.stringField(m, "group").trim();
+            if (group.isEmpty()) {
+                group = "扩展功能";
+            }
+            if (!SAFE_MODULE_ID.matcher(id).matches()) {
+                throw new IOException("核心组件官方模块标识无效：" + id);
+            }
+            if (name.isEmpty() || name.length() > 64 || description.length() > 256 || group.length() > 32) {
+                throw new IOException("核心组件官方模块元数据无效：" + id);
+            }
+            if (seen.add(id)) {
+                out.add(new OfficialModuleSpec(id, name, description, group));
+            }
+        }
+        return out;
     }
 
     private static String requireSha256(String raw, String field) throws IOException {
@@ -274,6 +352,18 @@ final class CoreRuntimeSpec {
         root.put("previousHashes", previousHashes);
         if (!previousVersions.isEmpty()) {
             root.put("previousVersions", previousVersions);
+        }
+        if (!officialModules.isEmpty()) {
+            List<Map<String, Object>> modsJson = new ArrayList<>(officialModules.size());
+            for (OfficialModuleSpec mod : officialModules) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("id", mod.id);
+                item.put("name", mod.name);
+                item.put("description", mod.description);
+                item.put("group", mod.group);
+                modsJson.add(item);
+            }
+            root.put("officialModules", modsJson);
         }
         return MiniJson.stringify(root);
     }

@@ -8,7 +8,7 @@ import org.junit.Test
 class OfficialModulesCatalogTest {
     @Test
     fun allOfficialModulesMatchExpectedIdsAndSafeFormat() {
-        assertEquals(17, OfficialModulesCatalog.ALL.size)
+        assertEquals(18, OfficialModulesCatalog.ALL.size)
         val expected = listOf(
             "hand-monitor",
             "battle-stats",
@@ -27,9 +27,10 @@ class OfficialModulesCatalogTest {
             "megath-damage",
             "player-combat-hud",
             "credit-guard",
+            "lazy-helper",
         )
         assertEquals(expected, OfficialModulesCatalog.ALL.map { it.id })
-        assertEquals(17, OfficialModulesCatalog.ALL.map { it.id }.distinct().size)
+        assertEquals(18, OfficialModulesCatalog.ALL.map { it.id }.distinct().size)
         OfficialModulesCatalog.ALL.forEach { mod ->
             assertTrue("Unsafe id: ${mod.id}", OfficialModulesCatalog.isSafeId(mod.id))
             assertTrue(mod.name.isNotBlank())
@@ -39,9 +40,46 @@ class OfficialModulesCatalogTest {
     }
 
     @Test
+    fun resolveActiveModulesOverridesFallbackAndMergesWorkshopEntries() {
+        val remote = listOf(
+            CoreRuntimeSpec.OfficialModuleSpec("hand-monitor", "手牌监视", "desc", "对局信息"),
+            CoreRuntimeSpec.OfficialModuleSpec("future-mod", "未来新模块", "动态下发", "实验功能"),
+            CoreRuntimeSpec.OfficialModuleSpec("star-coin-shop", "已退役模块", "retired", "快捷与娱乐"),
+        )
+        val wsExtra = AndroidWorkshopClient.WorkshopMod(
+            "xingshu.launcher.extra-tool",
+            "extra-tool",
+            "工坊新模块",
+            "星枢官方",
+            "optimization",
+            "功能优化",
+            "动态同步自工坊",
+            "1",
+            "1.0.0",
+            "v1",
+            "extra-tool.xspkg",
+            800L,
+            "a".repeat(64),
+            "https://astralparty-xingshu.lanxichaxu.cn/api/workshop/packages/extra-tool.xspkg",
+            "全平台",
+            "xspkg",
+            "",
+            "",
+            0L,
+        )
+
+        val resolved = OfficialModulesCatalog.resolveActiveModules(remote, listOf(wsExtra))
+        assertEquals(listOf("hand-monitor", "future-mod", "extra-tool"), resolved.map { it.id })
+        assertEquals("实验功能", resolved[1].group)
+        assertEquals("扩展功能", resolved[2].group)
+        assertEquals(listOf("全部", "对局信息", "实验功能", "扩展功能"), OfficialModulesCatalog.groupsFor(resolved))
+        assertEquals("hand-monitor,future-mod,extra-tool", OfficialModulesCatalog.idsCsv(resolved))
+    }
+
+    @Test
     fun csvSerializerDeduplicatesAndRejectsTraversal() {
         val fullCsv = OfficialModulesCatalog.allIdsCsv()
-        assertEquals(17, fullCsv.split(",").size)
+        assertEquals(18, fullCsv.split(",").size)
         assertEquals(
             "hand-monitor,game-speed",
             OfficialModulesCatalog.toSafeCsv(listOf(" hand-monitor ", "../evil", "HAND-MONITOR", "game-speed")),

@@ -64,14 +64,16 @@ internal fun ModsScreen(
     onOpenWorkshop: () -> Unit = {},
 ) {
     var selectedGroup by remember { mutableStateOf("全部") }
+    val activeModules = controller.officialModules
+    val availableGroups = remember(activeModules) { OfficialModulesCatalog.groupsFor(activeModules) }
     val selected = controller.selectedChannel()
     val privReady = controller.isPrivilegeReady()
     val coreState = selected?.installState ?: "unverified"
-    val enabledCount = OfficialModulesCatalog.ALL.count { controller.officialModuleStates[it.id] == "enabled" }
+    val enabledCount = activeModules.count { controller.officialModuleStates[it.id] == "enabled" }
     val hasAnyOfficial = controller.officialModuleStates.isNotEmpty() || controller.legacyModuleIds.isNotEmpty()
-    val visibleModules = remember(selectedGroup) {
-        if (selectedGroup == "全部") OfficialModulesCatalog.ALL
-        else OfficialModulesCatalog.ALL.filter { it.group == selectedGroup }
+    val visibleModules = remember(selectedGroup, activeModules) {
+        if (selectedGroup == "全部") activeModules
+        else activeModules.filter { it.group == selectedGroup }
     }
     val isTablet = LocalConfiguration.current.screenWidthDp >= 600
 
@@ -235,7 +237,7 @@ internal fun ModsScreen(
                         }
                     }
                     Text(
-                        text = "使用下方 ${OfficialModulesCatalog.ALL.size} 项官方功能或局内开房时按需安装，可随时无损还原原版",
+                        text = "使用下方 ${activeModules.size} 项官方功能或局内开房时按需安装，可随时无损还原原版",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                         maxLines = 1,
@@ -385,7 +387,7 @@ internal fun ModsScreen(
                         modifier = Modifier.weight(1f),
                     ) {
                         Text(
-                            text = "官方模块 (${OfficialModulesCatalog.ALL.size})",
+                            text = "官方模块 (${activeModules.size})",
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontWeight = if (officialSelected) FontWeight.Bold else FontWeight.Medium,
                             ),
@@ -436,13 +438,13 @@ internal fun ModsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "星枢官方功能模组（${OfficialModulesCatalog.ALL.size} 项）",
+                                text = "星枢官方功能模组（${activeModules.size} 项）",
                                 style = MaterialTheme.typography.titleMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "已开启 $enabledCount / ${OfficialModulesCatalog.ALL.size} 项 · 一键装卸或下方逐项开关",
+                                text = "已开启 $enabledCount / ${activeModules.size} 项 · 一键装卸或下方逐项开关",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -466,7 +468,7 @@ internal fun ModsScreen(
                         ) {
                             Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("一键装全 (${OfficialModulesCatalog.ALL.size} 项)", maxLines = 1, softWrap = false)
+                            Text("一键装全 (${activeModules.size} 项)", maxLines = 1, softWrap = false)
                         }
                         OutlinedButton(
                             onClick = { controller.uninstallAllOfficialModules() },
@@ -484,7 +486,7 @@ internal fun ModsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        items(OfficialModulesCatalog.GROUPS) { grp ->
+                        items(availableGroups) { grp ->
                             FilterChip(
                                 selected = selectedGroup == grp,
                                 onClick = { selectedGroup = grp },

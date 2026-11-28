@@ -20,6 +20,7 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.LruCache
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -230,6 +231,9 @@ internal class AppController(private val activity: Activity) {
 
     // Workshop & Mods sub-tab state
     val workshopMods = mutableStateListOf<AndroidWorkshopClient.WorkshopMod>()
+    val officialModules: List<OfficialModulesCatalog.OfficialModule> by derivedStateOf {
+        OfficialModulesCatalog.resolveActiveModules(coreSpec.officialModules, workshopMods.toList())
+    }
     var workshopLoading by mutableStateOf(false)
     var workshopError by mutableStateOf("")
     var workshopLastSyncTime by mutableStateOf("")
@@ -1377,7 +1381,7 @@ internal class AppController(private val activity: Activity) {
                     if (parsed["ok"] == true) {
                         applyOfficialModulesMap(parsed["officialModules"])
                         activeModuleCount = MiniJson.longField(parsed, "activeModuleCount", activeModuleCount.toLong()).toInt()
-                        val modName = OfficialModulesCatalog.ALL.firstOrNull { it.id == id }?.name ?: id
+                        val modName = officialModules.firstOrNull { it.id == id }?.name ?: id
                         toast(if (enable) "已开启「$modName」" else "已关闭「$modName」")
                     } else {
                         toast(MiniJson.stringField(parsed, "error").ifEmpty { "切换模组失败" })
@@ -1396,7 +1400,7 @@ internal class AppController(private val activity: Activity) {
         if (busy || batchModsBusy) return
         if (!isPrivilegeReady()) {
             showConnectSheet = true
-            toast("请先连接无线调试或 Shizuku，即可一键安装全部 ${OfficialModulesCatalog.ALL.size} 项官方模组。")
+            toast("请先连接无线调试或 Shizuku，即可一键安装全部 ${officialModules.size} 项官方模组。")
             return
         }
         val pkg = selectedPackageName
@@ -1408,6 +1412,7 @@ internal class AppController(private val activity: Activity) {
             try {
                 val spec = resolveCoreSpecBlocking(forceRefresh = true)
                 syncCoreSpecToPrivilegeBlocking(spec)
+                val targetModules = OfficialModulesCatalog.resolveActiveModules(spec.officialModules, workshopMods.toList())
                 var coreInstalledNow = false
                 if (includeCore && (currentState != "installed" || spec.runtimeVersion != prevRuntime)) {
                     val out = applyCorePluginBlocking(pkg, restore = false, conflictHash = null, spec = spec)
@@ -1423,7 +1428,7 @@ internal class AppController(private val activity: Activity) {
                     }
                     coreInstalledNow = true
                 }
-                val csv = OfficialModulesCatalog.allIdsCsv()
+                val csv = OfficialModulesCatalog.idsCsv(targetModules)
                 val respJson = withPrivilegeBlocking(
                     { it.setOfficialModules(pkg, csv, true, false) },
                     { it.setOfficialModules(pkg, csv, true, false) },
@@ -1432,7 +1437,7 @@ internal class AppController(private val activity: Activity) {
                 val parsed = MiniJson.parseObject(respJson)
                 val scanJson = withPrivilegeBlocking({ it.scanPackages() }, { it.scanPackages() }, { it.scanPackages() })
                 if (parsed["ok"] == true) {
-                    val newlyEnabled = OfficialModulesCatalog.ALL
+                    val newlyEnabled = targetModules
                         .map { it.id }
                         .filter { it !in beforeActiveIds }
                     if (newlyEnabled.isNotEmpty()) {
@@ -1446,12 +1451,12 @@ internal class AppController(private val activity: Activity) {
                     applyScannedPackages(scanJson)
                     if (parsed["ok"] == true) {
                         applyOfficialModulesMap(parsed["officialModules"])
-                        activeModuleCount = MiniJson.longField(parsed, "activeModuleCount", 18L).toInt()
+                        activeModuleCount = MiniJson.longField(parsed, "activeModuleCount", activeModuleCount.toLong()).toInt()
                         toast(
                             if (coreInstalledNow) {
-                                "已一键安装「星枢官方插件 Mod」并启用全部 ${OfficialModulesCatalog.ALL.size} 项官方模组！"
+                                "已一键安装「星枢官方插件 Mod」并启用全部 ${targetModules.size} 项官方模组！"
                             } else {
-                                "已一键安装并启用全部 ${OfficialModulesCatalog.ALL.size} 项官方模组！"
+                                "已一键安装并启用全部 ${targetModules.size} 项官方模组！"
                             }
                         )
                     } else {
@@ -3366,7 +3371,7 @@ internal class AppController(private val activity: Activity) {
             useShizuku -> "Shizuku(${remoteBinder != null})"
             else -> "LocalADB($adbConnected)"
         }}")
-        appendLine("已开启官方模组数：${OfficialModulesCatalog.ALL.count { officialModuleStates[it.id] == "enabled" }} / ${OfficialModulesCatalog.ALL.size}" +
+        appendLine("已开启官方模组数：${officialModules.count { officialModuleStates[it.id] == "enabled" }} / ${officialModules.size}" +
             if (legacyModuleIds.isNotEmpty()) "（另有旧版残留：${legacyModuleIds.joinToString(",")}）" else "")
         if (lastResultText.isNotBlank()) {
             appendLine()
@@ -3488,13 +3493,13 @@ internal class AppController(private val activity: Activity) {
             val id = k?.toString()?.trim()?.lowercase(Locale.ROOT) ?: continue
             val state = v?.toString()?.trim()?.lowercase(Locale.ROOT) ?: continue
             if (!OfficialModulesCatalog.isSafeId(id)) continue
-            if (OfficialModulesCatalog.CANONICAL_IDS.contains(id)) {
-                officialModuleStates[id] = state
-            } else {
+            if (OfficialModulesCatalog.RETIRED_IDS.contains(id)) {
                 legacySeen.add(id)
+            } else {
+                officialModuleStates[id] = state
             }
         }
         legacyModuleIds.addAll(legacySeen.sorted())
-        activeModuleCount = OfficialModulesCatalog.ALL.count { officialModuleStates[it.id] == "enabled" }
+        activeModuleCount = officialModules.count { officialModuleStates[it.id] == "enabled" }
     }
 }

@@ -282,7 +282,7 @@ internal fun XingShuMobileApp(controller: AppController) {
                                 }
                             }
                             Text(
-                                text = "纯启动游戏无需授权；管理 ${OfficialModulesCatalog.ALL.size} 项官方模组、安装核心插件或使用自定义功能时，可任选 Root / 无线调试 / Shizuku：",
+                                text = "纯启动游戏无需授权；管理 ${controller.officialModules.size} 项官方模组、安装核心插件或使用自定义功能时，可任选 Root / 无线调试 / Shizuku：",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -323,7 +323,7 @@ internal fun XingShuMobileApp(controller: AppController) {
                     ) {
                         Text("配置本地文件访问授权", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            text = "纯启动游戏无需授权；当你需要安装/卸载「星枢官方插件 Mod」、管理 ${OfficialModulesCatalog.ALL.size} 项官方模组或使用自定义功能时，请选择以下任一授权方式：",
+                            text = "纯启动游戏无需授权；当你需要安装/卸载「星枢官方插件 Mod」、管理 ${controller.officialModules.size} 项官方模组或使用自定义功能时，请选择以下任一授权方式：",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
