@@ -86,6 +86,8 @@ final class InstallerEngine {
                     .matcher(psOut).find();
                 String installState = "version_mismatch";
                 String resolvedRel = "";
+                String installedRuntimeVersion = "";
+                String installedSha256 = "";
 
                 if (spec.gameVersion.equals(ver)) {
                     if (!hasCatalog) {
@@ -102,10 +104,14 @@ final class InstallerEngine {
                                 List<File> companions = CacheConflict.findCompanions(filesRoot, target);
                                 if (hash.equals(spec.patchSha256) && companions.isEmpty()) {
                                     installState = "installed";
+                                    installedRuntimeVersion = spec.resolveInstalledVersion(hash);
+                                    installedSha256 = hash;
                                 } else if (hash.equals(spec.vanillaSha256) && companions.isEmpty()) {
                                     installState = "vanilla";
                                 } else if (spec.isKnownHash(hash) && companions.isEmpty()) {
                                     installState = "upgrade";
+                                    installedRuntimeVersion = spec.resolveInstalledVersion(hash);
+                                    installedSha256 = hash;
                                 } else if (CacheConflict.replaceableTarget(target, catalog, spec.catalogSha256, resolvedRel, spec.bundleRelativePath)) {
                                     installState = "conflict";
                                 } else {
@@ -127,6 +133,8 @@ final class InstallerEngine {
                 item.put("running", isRunning);
                 item.put("installState", installState);
                 item.put("resolvedRel", resolvedRel);
+                item.put("installedRuntimeVersion", installedRuntimeVersion);
+                item.put("installedSha256", installedSha256);
                 items.add(item);
             }
             return MiniJson.stringify(Collections.singletonMap("packages", items));

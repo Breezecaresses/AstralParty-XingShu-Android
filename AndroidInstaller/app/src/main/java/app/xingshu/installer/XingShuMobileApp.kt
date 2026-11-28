@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -231,6 +232,7 @@ internal fun XingShuMobileApp(controller: AppController) {
                         XingShuBottomNavBar(
                             activeTab = controller.activeTab,
                             hasWallpaper = hasWallpaper,
+                            hasCoreUpdate = controller.hasCoreFrameworkUpdate(),
                             onSelect = onSelectTab,
                         )
                     },
@@ -824,7 +826,19 @@ private fun XingShuTabletSideRail(
                                     .fillMaxWidth()
                                     .padding(horizontal = 12.dp, vertical = 11.dp),
                             ) {
-                                Icon(icon, contentDescription = tab.label, tint = fg, modifier = Modifier.size(22.dp))
+                                Box {
+                                    Icon(icon, contentDescription = tab.label, tint = fg, modifier = Modifier.size(22.dp))
+                                    if (tab == NavTab.MODS && controller.hasCoreFrameworkUpdate()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .offset(x = 3.dp, y = (-2).dp)
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.tertiary),
+                                        )
+                                    }
+                                }
                                 if (expanded) {
                                     Text(
                                         text = tab.label,
@@ -881,6 +895,7 @@ private fun XingShuTabletSideRail(
 private fun XingShuBottomNavBar(
     activeTab: NavTab,
     hasWallpaper: Boolean,
+    hasCoreUpdate: Boolean = false,
     onSelect: (NavTab) -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -979,14 +994,26 @@ private fun XingShuBottomNavBar(
                             verticalArrangement = Arrangement.Center,
                             modifier = Modifier.scale(pressScale),
                         ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = tab.label,
-                                tint = contentColor,
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .offset(y = iconOffsetY),
-                            )
+                            Box {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = tab.label,
+                                    tint = contentColor,
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .offset(y = iconOffsetY),
+                                )
+                                if (tab == NavTab.MODS && hasCoreUpdate) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .offset(x = 3.dp, y = iconOffsetY - 1.dp)
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.tertiary),
+                                    )
+                                }
+                            }
                             Spacer(modifier = Modifier.height(3.dp))
                             Text(
                                 text = tab.label,

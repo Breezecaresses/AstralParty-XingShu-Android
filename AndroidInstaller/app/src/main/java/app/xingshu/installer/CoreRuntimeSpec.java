@@ -58,6 +58,7 @@ final class CoreRuntimeSpec {
     final long candidateSize;
     final long vanillaSize;
     final List<String> previousHashes;
+    final Map<String, String> previousVersions;
     final String source;
 
     private CoreRuntimeSpec(
@@ -74,6 +75,7 @@ final class CoreRuntimeSpec {
             long candidateSize,
             long vanillaSize,
             List<String> previousHashes,
+            Map<String, String> previousVersions,
             String source) {
         this.runtimeVersion = runtimeVersion;
         this.gameVersion = gameVersion;
@@ -88,6 +90,7 @@ final class CoreRuntimeSpec {
         this.candidateSize = candidateSize;
         this.vanillaSize = vanillaSize;
         this.previousHashes = previousHashes;
+        this.previousVersions = previousVersions;
         this.source = source;
     }
 
@@ -117,6 +120,7 @@ final class CoreRuntimeSpec {
             PayloadSpec.CANDIDATE_SIZE,
             PayloadSpec.VANILLA_SIZE,
             Collections.unmodifiableList(new ArrayList<>(prev)),
+            Collections.emptyMap(),
             "embedded"
         );
     }
@@ -187,6 +191,25 @@ final class CoreRuntimeSpec {
             prev.add(requireSha256((String) item, "previousHashes"));
         }
 
+        LinkedHashMap<String, String> prevVersions = new LinkedHashMap<>();
+        Map<String, Object> rawPrevVers = MiniJson.objectField(root, "previousVersions");
+        if (rawPrevVers != null) {
+            if (rawPrevVers.size() > 256) {
+                throw new IOException("核心组件历史版本映射条目过多");
+            }
+            for (Map.Entry<String, Object> entry : rawPrevVers.entrySet()) {
+                if (!(entry.getValue() instanceof String)) {
+                    throw new IOException("核心组件历史版本映射包含非字符串项");
+                }
+                String h = requireSha256(entry.getKey(), "previousVersions");
+                String v = ((String) entry.getValue()).trim();
+                if (!SAFE_RUNTIME_VERSION.matcher(v).matches()) {
+                    throw new IOException("核心组件历史版本号格式无效");
+                }
+                prevVersions.put(h, v);
+            }
+        }
+
         String resolvedSource = (source == null || source.isEmpty()) ? "remote" : source;
         return new CoreRuntimeSpec(
             runtimeVersion,
@@ -202,6 +225,7 @@ final class CoreRuntimeSpec {
             candidateSize,
             vanillaSize,
             Collections.unmodifiableList(new ArrayList<>(prev)),
+            Collections.unmodifiableMap(prevVersions),
             resolvedSource
         );
     }
@@ -248,6 +272,9 @@ final class CoreRuntimeSpec {
         root.put("candidateSize", candidateSize);
         root.put("vanillaSize", vanillaSize);
         root.put("previousHashes", previousHashes);
+        if (!previousVersions.isEmpty()) {
+            root.put("previousVersions", previousVersions);
+        }
         return MiniJson.stringify(root);
     }
 
@@ -262,6 +289,32 @@ final class CoreRuntimeSpec {
         return lower.equals(vanillaSha256)
             || lower.equals(patchSha256)
             || previousHashes.contains(lower);
+    }
+
+    String resolveInstalledVersion(String hash) {
+        if (hash == null || hash.isEmpty()) return "";
+        String lower = hash.trim().toLowerCase(Locale.ROOT);
+        if (lower.equals(patchSha256)) {
+            return runtimeVersion;
+        }
+        String mapped = previousVersions.get(lower);
+        if (mapped != null && !mapped.isEmpty()) {
+            return mapped;
+        }
+        if (previousHashes.contains(lower)) {
+            return "旧版星枢";
+        }
+        return "";
+    }
+
+    static String formatShortVersion(String version) {
+        if (version == null) return "";
+        String trimmed = version.trim();
+        if (trimmed.isEmpty()) return "";
+        if (trimmed.startsWith("1.0.0-android-")) {
+            return trimmed.substring("1.0.0-android-".length());
+        }
+        return trimmed;
     }
 
     static void saveDiskCache(File filesDir, CoreRuntimeSpec spec, int appVersionCode) {

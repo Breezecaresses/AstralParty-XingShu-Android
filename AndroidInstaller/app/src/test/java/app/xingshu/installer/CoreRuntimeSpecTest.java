@@ -44,6 +44,9 @@ public final class CoreRuntimeSpecTest {
         m.put("candidateSize", 9_123_456L);
         m.put("vanillaSize", 8_234_567L);
         m.put("previousHashes", Arrays.asList(HASH_PREV));
+        Map<String, Object> prevVers = new LinkedHashMap<>();
+        prevVers.put(HASH_PREV, "1.0.0-android-preview8.36");
+        m.put("previousVersions", prevVers);
         return m;
     }
 
@@ -76,12 +79,17 @@ public final class CoreRuntimeSpecTest {
         assertTrue(spec.isKnownHash(HASH_C));
         assertTrue(spec.isKnownHash(HASH_PREV));
         assertFalse(spec.isKnownHash(HASH_A));
+        assertEquals("1.0.0-android-preview8.37", spec.resolveInstalledVersion(HASH_B));
+        assertEquals("1.0.0-android-preview8.36", spec.resolveInstalledVersion(HASH_PREV));
+        assertEquals("", spec.resolveInstalledVersion(HASH_C));
+        assertEquals("preview8.37", CoreRuntimeSpec.formatShortVersion(spec.runtimeVersion));
 
         CoreRuntimeSpec roundTrip = CoreRuntimeSpec.parseAndValidate(spec.toCanonicalJson(), "ipc");
         assertEquals(spec.runtimeVersion, roundTrip.runtimeVersion);
         assertEquals(spec.gameVersion, roundTrip.gameVersion);
         assertEquals(spec.bundleRelativePath, roundTrip.bundleRelativePath);
         assertEquals(spec.previousHashes, roundTrip.previousHashes);
+        assertEquals(spec.previousVersions, roundTrip.previousVersions);
 
         InstallerEngine engine = new InstallerEngine();
         Map<String, Object> ipcResp = MiniJson.parseObject(engine.updateCoreSpec(spec.toCanonicalJson()));

@@ -27,8 +27,10 @@ import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -155,13 +157,26 @@ internal fun ModsScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        val installedVer = selected?.installedRuntimeVersion.orEmpty()
+                        val installedShort = CoreRuntimeSpec.formatShortVersion(
+                            installedVer.ifEmpty { controller.coreSpec.runtimeVersion }
+                        )
+                        val targetShort = CoreRuntimeSpec.formatShortVersion(controller.coreSpec.runtimeVersion)
                         AssistChip(
                             onClick = { controller.inspectSelectedAsync() },
+                            colors = if (coreState == "upgrade") {
+                                AssistChipDefaults.assistChipColors(
+                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                    labelColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                )
+                            } else {
+                                AssistChipDefaults.assistChipColors()
+                            },
                             label = {
                                 Text(
                                     text = when (coreState) {
-                                        "installed" -> "已安装"
-                                        "upgrade" -> "可更新"
+                                        "installed" -> if (installedShort.isNotEmpty()) "已安装 $installedShort" else "已安装"
+                                        "upgrade" -> "有新版 $targetShort"
                                         "conflict" -> "冲突"
                                         "vanilla" -> "纯净原版"
                                         else -> "未检测"
@@ -173,13 +188,52 @@ internal fun ModsScreen(
                         )
                     }
 
+                    val channelLabel = selected?.label ?: controller.selectedPackageName
+                    val installedVerText = selected?.installedRuntimeVersion.orEmpty()
                     Text(
-                        text = "目标：${selected?.label ?: controller.selectedPackageName} · ${controller.coreSpec.runtimeVersion}（游戏 ${controller.coreSpec.gameVersion}）",
+                        text = when (coreState) {
+                            "installed" -> {
+                                val shownVer = installedVerText.ifEmpty { controller.coreSpec.runtimeVersion }
+                                "目标：$channelLabel · 当前版本：$shownVer（已是最新 · 游戏 ${controller.coreSpec.gameVersion}）"
+                            }
+                            "upgrade" -> {
+                                val fromVer = installedVerText.ifEmpty { "旧版星枢" }
+                                "目标：$channelLabel · 当前已安装：$fromVer -> 最新版：${controller.coreSpec.runtimeVersion}"
+                            }
+                            else -> "目标：$channelLabel · 最新核心：${controller.coreSpec.runtimeVersion}（游戏 ${controller.coreSpec.gameVersion}）"
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        color = if (coreState == "upgrade") MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (coreState == "upgrade") {
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.90f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.SystemUpdateAlt,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = "检测到新版核心框架可更新：${installedVerText.ifEmpty { "旧版星枢" }} -> ${controller.coreSpec.runtimeVersion}",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = "使用下方 ${OfficialModulesCatalog.ALL.size} 项官方功能或局内开房时按需安装，可随时无损还原原版",
                         style = MaterialTheme.typography.labelSmall,
@@ -222,7 +276,7 @@ internal fun ModsScreen(
                             Text(
                                 text = when (coreState) {
                                     "installed" -> "重新校验安装"
-                                    "upgrade" -> "更新核心插件"
+                                    "upgrade" -> "立即更新至 ${CoreRuntimeSpec.formatShortVersion(controller.coreSpec.runtimeVersion)}"
                                     else -> "安装官方插件 Mod"
                                 },
                                 maxLines = 1,

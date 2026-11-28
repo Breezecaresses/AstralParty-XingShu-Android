@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.AssistChip
@@ -40,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -91,13 +93,13 @@ internal fun LoaderScreen(
                     modifier = Modifier.weight(0.95f),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    LoaderRuntimeEnvCard(controller, privReady, coreState, enabledModulesCount)
+                    LoaderRuntimeEnvCard(controller, privReady, coreState, enabledModulesCount, onOpenMods)
                     LoaderRuntimeLogCard(controller)
                 }
             }
         } else {
             LoaderHeroCard(controller, selected, onOpenMods)
-            LoaderRuntimeEnvCard(controller, privReady, coreState, enabledModulesCount)
+            LoaderRuntimeEnvCard(controller, privReady, coreState, enabledModulesCount, onOpenMods)
             LoaderCustomizeShortcutCard(onOpenCustomize)
             LoaderRuntimeLogCard(controller)
         }
@@ -221,7 +223,9 @@ private fun LoaderRuntimeEnvCard(
     privReady: Boolean,
     coreState: String,
     enabledModulesCount: Int,
+    onOpenMods: () -> Unit,
 ) {
+    val selected = controller.selectedChannel()
     // Compact Status Overview Card
     OutlinedCard(
         colors = CardDefaults.outlinedCardColors(
@@ -252,6 +256,12 @@ private fun LoaderRuntimeEnvCard(
                 )
             }
 
+            val installedCoreVer = selected?.installedRuntimeVersion.orEmpty()
+            val installedShortVer = CoreRuntimeSpec.formatShortVersion(
+                installedCoreVer.ifEmpty { controller.coreSpec.runtimeVersion }
+            )
+            val targetShortVer = CoreRuntimeSpec.formatShortVersion(controller.coreSpec.runtimeVersion)
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -259,8 +269,12 @@ private fun LoaderRuntimeEnvCard(
                 StatusMetricTile(
                     title = "星枢官方插件",
                     value = when (coreState) {
-                        "installed" -> "已安装"
-                        "upgrade" -> "有新版可更新"
+                        "installed" -> if (installedShortVer.isNotEmpty()) "已安装 $installedShortVer" else "已安装"
+                        "upgrade" -> if (installedCoreVer.isNotEmpty()) {
+                            "有新版 ($installedShortVer→$targetShortVer)"
+                        } else {
+                            "有新版 (→$targetShortVer)"
+                        }
                         "conflict" -> "存在冲突"
                         "vanilla" -> "未安装 · 纯净"
                         "unverified" -> if (privReady) "待检测" else "纯净可用"
@@ -278,6 +292,63 @@ private fun LoaderRuntimeEnvCard(
                     value = controller.boundSession?.let { "UID ${it.uid}" } ?: "未登录",
                     modifier = Modifier.weight(1f),
                 )
+            }
+
+            if (coreState == "upgrade") {
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.92f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.SystemUpdateAlt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "星枢核心框架有新版可更新",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            )
+                        }
+                        val installedDesc = installedCoreVer.ifEmpty { "旧版星枢" }
+                        Text(
+                            text = "当前已安装：$installedDesc -> 最新版本：${controller.coreSpec.runtimeVersion}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = { controller.installOrRestoreCorePlugin(restore = false) },
+                                enabled = !controller.busy && !controller.batchModsBusy,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("立即更新核心", maxLines = 1, softWrap = false)
+                            }
+                            OutlinedButton(
+                                onClick = onOpenMods,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Text("前往模组页", maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                }
             }
 
             if (controller.runtimeProgress.active) {
