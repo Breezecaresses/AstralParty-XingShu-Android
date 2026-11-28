@@ -3,12 +3,14 @@ package app.xingshu.installer;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -184,6 +186,14 @@ final class AndroidWorkshopClient {
                     versionId, version, versionTitle, fileName, sizeBytes, sha256,
                     downloadUrl, platformLabel, installKind, targetInfo, notes,
                     downloads, previewUrl, androidInstallable, nextReactions, nextTotal);
+        }
+
+        WorkshopMod withDownloads(long nextDownloads) {
+            return new WorkshopMod(
+                    id, slug, name, author, category, categoryLabel, description,
+                    versionId, version, versionTitle, fileName, sizeBytes, sha256,
+                    downloadUrl, platformLabel, installKind, targetInfo, notes,
+                    Math.max(0L, nextDownloads), previewUrl, androidInstallable, reactions, reactionTotal);
         }
 
         boolean isXspkgModule() {
@@ -566,6 +576,107 @@ final class AndroidWorkshopClient {
                     total += n;
                     if (total > MAX_API_BYTES) {
                         throw new IOException("星枢工坊响应超出大小限制");
+                    }
+                    out.write(buf, 0, n);
+                }
+                return new String(out.toByteArray(), StandardCharsets.UTF_8);
+            }
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    static Map<String, Long> reportOfficialModulesInstalled(List<String> moduleIds, String authToken) {
+        if (moduleIds == null || moduleIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("moduleIds", moduleIds);
+            payload.put("client", "android");
+            String respText = httpPostJson(ORIGIN + "/api/workshop/official/install-complete", MiniJson.stringify(payload), authToken);
+            if (respText == null || respText.isEmpty()) {
+                return Collections.emptyMap();
+            }
+            Map<String, Object> root = MiniJson.parseObject(respText);
+            Map<String, Object> rawCounts = MiniJson.objectField(root, "counts");
+            if (rawCounts == null || rawCounts.isEmpty()) {
+                return Collections.emptyMap();
+            }
+            Map<String, Long> out = new LinkedHashMap<>();
+            for (Map.Entry<String, Object> entry : rawCounts.entrySet()) {
+                if (entry.getValue() instanceof Number) {
+                    out.put(entry.getKey(), ((Number) entry.getValue()).longValue());
+                }
+            }
+            return out;
+        } catch (Exception ignored) {
+            return Collections.emptyMap();
+        }
+    }
+
+    static Long reportDownloadComplete(String modId, String versionId, long bytesReceived, String authToken) {
+        if (modId == null || modId.trim().isEmpty() || bytesReceived <= 0L) {
+            return null;
+        }
+        try {
+            String encoded = URLEncoder.encode(modId.trim(), "UTF-8");
+            Map<String, Object> payload = new LinkedHashMap<>();
+            if (versionId != null && !versionId.trim().isEmpty()) {
+                payload.put("versionId", versionId.trim());
+            }
+            payload.put("bytesReceived", bytesReceived);
+            String respText = httpPostJson(
+                ORIGIN + "/api/workshop/mods/" + encoded + "/download-complete",
+                MiniJson.stringify(payload),
+                authToken
+            );
+            if (respText == null || respText.isEmpty()) {
+                return null;
+            }
+            Map<String, Object> root = MiniJson.parseObject(respText);
+            if (root.get("downloads") instanceof Number) {
+                return ((Number) root.get("downloads")).longValue();
+            }
+            return null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static String httpPostJson(String urlStr, String jsonBody, String authToken) throws IOException {
+        URL url = PayloadDownloadManager.validateOfficialUrl(urlStr);
+        HttpsURLConnection conn = (HttpsURLConnection) url.openConnection();
+        conn.setInstanceFollowRedirects(false);
+        conn.setUseCaches(false);
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(12000);
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setRequestProperty("User-Agent", "XingShu-Android-Launcher/1");
+        conn.setRequestProperty("Accept", "application/json");
+        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+        if (authToken != null && !authToken.trim().isEmpty()) {
+            conn.setRequestProperty("Authorization", "Bearer " + authToken.trim());
+        }
+        byte[] bodyBytes = jsonBody.getBytes(StandardCharsets.UTF_8);
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(bodyBytes);
+        }
+        try {
+            int status = conn.getResponseCode();
+            if (status < 200 || status >= 300) {
+                return "";
+            }
+            try (InputStream in = conn.getInputStream()) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int total = 0;
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    total += n;
+                    if (total > 512 * 1024) {
+                        return "";
                     }
                     out.write(buf, 0, n);
                 }

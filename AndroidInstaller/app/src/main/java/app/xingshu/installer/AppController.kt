@@ -69,6 +69,8 @@ data class ChannelEntry(
     val running: Boolean,
     val installState: String,
     val resolvedRel: String,
+    val installedRuntimeVersion: String = "",
+    val installedSha256: String = "",
 )
 
 data class InstalledModEntry(
@@ -384,7 +386,26 @@ internal class AppController(private val activity: Activity) {
         handleIntent(initialIntent)
         worker.execute {
             try {
-                resolveCoreSpecBlocking(forceRefresh = false)
+                val previous = coreSpec
+                val resolved = resolveCoreSpecBlocking(forceRefresh = true)
+                val specChanged = resolved.patchSha256 != previous.patchSha256 || resolved.runtimeVersion != previous.runtimeVersion
+                val privConnected = (rootInstaller?.connected() == true) || (localAdb?.connected() == true) || (remoteBinder != null) || isPrivilegeReady()
+                val needsRescan = privConnected && (specChanged || channels.any { it.installState == "installed" && it.installedRuntimeVersion.isEmpty() })
+                if (needsRescan) {
+                    syncCoreSpecToPrivilegeBlocking(resolved)
+                    val scanJson = withPrivilegeBlocking({ it.scanPackages() }, { it.scanPackages() }, { it.scanPackages() })
+                    val modJson = withPrivilegeBlocking({ it.listInstalledMods(selectedPackageName) }, { it.listInstalledMods(selectedPackageName) }, { it.listInstalledMods(selectedPackageName) })
+                    activity.runOnUiThread {
+                        if (disposed) return@runOnUiThread
+                        applyScannedPackages(scanJson)
+                        applyListedMods(modJson)
+                        val ch = selectedChannel()
+                        if (ch?.installState == "upgrade") {
+                            val fromVer = ch.installedRuntimeVersion.ifEmpty { "旧版星枢" }
+                            appendLog("检测到核心框架更新：$fromVer -> ${resolved.runtimeVersion}")
+                        }
+                    }
+                }
             } catch (_: Exception) {
             }
         }
@@ -424,6 +445,29 @@ internal class AppController(private val activity: Activity) {
         resumePendingWebAuthIfNeeded()
         if (activeTab == NavTab.WORKSHOP) {
             refreshWorkshopIfStale(10_000L)
+        }
+        refreshCoreSpecIfStaleAsync()
+    }
+
+    private fun refreshCoreSpecIfStaleAsync() {
+        if (disposed || busy) return
+        worker.execute {
+            if (disposed || busy) return@execute
+            try {
+                val previous = coreSpec
+                val resolved = resolveCoreSpecBlocking(forceRefresh = false)
+                val specChanged = resolved.patchSha256 != previous.patchSha256 || resolved.runtimeVersion != previous.runtimeVersion
+                if (specChanged && isPrivilegeReady()) {
+                    syncCoreSpecToPrivilegeBlocking(resolved)
+                    val scanJson = withPrivilegeBlocking({ it.scanPackages() }, { it.scanPackages() }, { it.scanPackages() })
+                    activity.runOnUiThread {
+                        if (!disposed) {
+                            applyScannedPackages(scanJson)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -483,6 +527,12 @@ internal class AppController(private val activity: Activity) {
 
     fun selectedChannel(): ChannelEntry? =
         channels.firstOrNull { it.packageName == selectedPackageName } ?: channels.firstOrNull()
+
+    fun selectedInstalledCoreVersion(): String =
+        selectedChannel()?.installedRuntimeVersion.orEmpty()
+
+    fun hasCoreFrameworkUpdate(): Boolean =
+        selectedChannel()?.installState == "upgrade"
 
     fun selectChannel(packageName: String) {
         if (!GamePackageCatalog.isValidPackageName(packageName)) return
@@ -547,6 +597,8 @@ internal class AppController(private val activity: Activity) {
             if (disposed) return@execute
             try {
                 val root = ensureRootReadyBlocking()
+                val spec = resolveCoreSpecBlocking(forceRefresh = true)
+                root.syncCoreSpec(spec)
                 val scanJson = root.scanPackages()
                 val modJson = root.listInstalledMods(selectedPackageName)
                 activity.runOnUiThread {
@@ -684,8 +736,9 @@ internal class AppController(private val activity: Activity) {
             val host = discoveredConnectHost ?: connectedHost.ifBlank { null }
             if (port >= 1024) {
                 try {
+                    val spec = resolveCoreSpecBlocking(forceRefresh = false)
                     adb.connect(host, port)
-                    adb.syncCoreSpec(coreSpec)
+                    adb.syncCoreSpec(spec)
                     activity.runOnUiThread {
                         if (!disposed) {
                             adbConnected = true
@@ -909,7 +962,9 @@ internal class AppController(private val activity: Activity) {
             try {
                 val adb = requireLocalAdb()
                 if (adb.connected()) return@execute
+                val spec = resolveCoreSpecBlocking(forceRefresh = false)
                 adb.connect(host, port)
+                adb.syncCoreSpec(spec)
                 val scanJson = adb.scanPackages()
                 val modJson = adb.listInstalledMods(selectedPackageName)
                 activity.runOnUiThread {
@@ -957,7 +1012,9 @@ internal class AppController(private val activity: Activity) {
                     connHost = discoveredConnectHost
                 }
                 if (connPort >= 1024) {
+                    val spec = resolveCoreSpecBlocking(forceRefresh = false)
                     adb.connect(connHost, connPort)
+                    adb.syncCoreSpec(spec)
                     val scanJson = adb.scanPackages()
                     val modJson = adb.listInstalledMods(selectedPackageName)
                     activity.runOnUiThread {
@@ -1301,6 +1358,7 @@ internal class AppController(private val activity: Activity) {
             return
         }
         val pkg = selectedPackageName
+        val wasActive = officialModuleStates[id] == "enabled"
         batchModsBusy = true
         worker.execute {
             try {
@@ -1310,6 +1368,9 @@ internal class AppController(private val activity: Activity) {
                     { it.setOfficialModules(pkg, id, enable, false) },
                 )
                 val parsed = MiniJson.parseObject(respJson)
+                if (parsed["ok"] == true && enable && !wasActive) {
+                    reportOfficialModulesCountAsync(listOf(id))
+                }
                 activity.runOnUiThread {
                     batchModsBusy = false
                     if (disposed) return@runOnUiThread
@@ -1341,6 +1402,7 @@ internal class AppController(private val activity: Activity) {
         val pkg = selectedPackageName
         val currentState = selectedChannel()?.installState ?: ""
         val prevRuntime = coreSpec.runtimeVersion
+        val beforeActiveIds = officialModuleStates.filterValues { it == "enabled" }.keys.toSet()
         batchModsBusy = true
         worker.execute {
             try {
@@ -1369,6 +1431,14 @@ internal class AppController(private val activity: Activity) {
                 )
                 val parsed = MiniJson.parseObject(respJson)
                 val scanJson = withPrivilegeBlocking({ it.scanPackages() }, { it.scanPackages() }, { it.scanPackages() })
+                if (parsed["ok"] == true) {
+                    val newlyEnabled = OfficialModulesCatalog.ALL
+                        .map { it.id }
+                        .filter { it !in beforeActiveIds }
+                    if (newlyEnabled.isNotEmpty()) {
+                        reportOfficialModulesCountAsync(newlyEnabled)
+                    }
+                }
                 activity.runOnUiThread {
                     batchModsBusy = false
                     runtimeProgress = RuntimeProgressState()
@@ -2039,6 +2109,7 @@ internal class AppController(private val activity: Activity) {
                     applyListedMods(listJson)
                     if (parsed["ok"] == true) {
                         val fileCount = MiniJson.longField(parsed, "fileCount", 0L)
+                        reportSingleWorkshopDownloadAsync(mod.id, mod.versionId, mod.sizeBytes)
                         toast("安装成功：${mod.name}（共写入 $fileCount 项）")
                     } else {
                         toast("安装未完成：${MiniJson.stringField(parsed, "error")}")
@@ -2050,6 +2121,49 @@ internal class AppController(private val activity: Activity) {
                     modProgress = ModProgressState()
                     toast("安装「${mod.name}」失败：${e.message}")
                 }
+            }
+        }
+    }
+
+    private fun reportOfficialModulesCountAsync(moduleIds: List<String>) {
+        if (disposed || moduleIds.isEmpty()) return
+        val token = platformToken
+        workshopWorker.execute {
+            try {
+                val counts = AndroidWorkshopClient.reportOfficialModulesInstalled(moduleIds, token)
+                if (counts.isEmpty() || disposed) return@execute
+                activity.runOnUiThread {
+                    if (disposed) return@runOnUiThread
+                    for (i in workshopMods.indices) {
+                        val cur = workshopMods[i]
+                        val updated = counts[cur.id]
+                        if (updated != null && updated > cur.downloads) {
+                            workshopMods[i] = cur.withDownloads(updated)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun reportSingleWorkshopDownloadAsync(modId: String, versionId: String, bytesReceived: Long) {
+        if (disposed || modId.isBlank() || bytesReceived <= 0L) return
+        val token = platformToken
+        workshopWorker.execute {
+            try {
+                val updated = AndroidWorkshopClient.reportDownloadComplete(modId, versionId, bytesReceived, token)
+                    ?: return@execute
+                activity.runOnUiThread {
+                    if (disposed) return@runOnUiThread
+                    for (i in workshopMods.indices) {
+                        val cur = workshopMods[i]
+                        if (cur.id == modId && updated > cur.downloads) {
+                            workshopMods[i] = cur.withDownloads(updated)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
             }
         }
     }
@@ -3077,7 +3191,10 @@ internal class AppController(private val activity: Activity) {
 
     fun checkAssistantUpdate(silent: Boolean) {
         if (!updateTaskActive.compareAndSet(false, true)) return
-        if (!silent) updateStatusText = "正在检查官方最新发行版…"
+        if (!silent) {
+            updateStatusText = "正在检查官方最新发行版与核心框架…"
+            refreshCoreSpecIfStaleAsync()
+        }
         updateWorker.execute {
             try {
                 val found = ReleaseUpdates.check(
@@ -3307,6 +3424,8 @@ internal class AppController(private val activity: Activity) {
                         running = MiniJson.boolField(m, "running", false),
                         installState = MiniJson.stringField(m, "installState"),
                         resolvedRel = MiniJson.stringField(m, "resolvedRel"),
+                        installedRuntimeVersion = MiniJson.stringField(m, "installedRuntimeVersion"),
+                        installedSha256 = MiniJson.stringField(m, "installedSha256"),
                     )
                 )
             }

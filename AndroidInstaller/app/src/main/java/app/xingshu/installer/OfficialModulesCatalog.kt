@@ -27,7 +27,7 @@ object OfficialModulesCatalog {
         OfficialModule("static-portraits", "立绘替换", "独立的立绘与动态资源显示设置", "操作与画面"),
         OfficialModule("select-map-name", "选人地图提示", "在选人界面右侧显示当前地图名称", "战术推演"),
         OfficialModule("player-star-buffs", "角色Buff显示", "在左侧角色头像⭐区域显示疾行与角色专属 Buff 图标，支持分类筛选", "对局信息"),
-        OfficialModule("megath-damage", "梅加斯伤害计算", "游玩梅加斯时显示主动技能理论最大伤害面板（可拖动调节位置）", "战术推演"),
+        OfficialModule("megath-damage", "游戏理解", "整合芬妮潜能二选一透视、梅加斯技能伤害、米米星币与治愈预测，以及全角色美工刀/标靶/星光叠加伤害计算（可拖动调节）", "战术推演"),
         OfficialModule("player-combat-hud", "角色状态头顶显示", "在棋盘玩家角色上方显示技能冷却、血量、攻防与最终移速（可调节位置）", "对局信息"),
         OfficialModule("credit-guard", "信誉分与车队", "局内显示星枢社区信誉分与拔线率，支持点赞、拉黑、星枢反馈、高信誉开房、自动跟房与组队", "对局信息"),
     )
