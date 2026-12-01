@@ -442,8 +442,10 @@ final class AndroidWorkshopClient {
             String pLabel = MiniJson.stringField(chosenVersion, "platformLabel");
             String iKind = MiniJson.stringField(chosenVersion, "installKind");
             String notes = MiniJson.stringField(chosenVersion, "notes");
-            long dlCount = MiniJson.longField(chosenVersion, "downloads",
-                    MiniJson.longField(item, "downloads", 0L));
+            long totalDownloads = MiniJson.longField(item, "downloads", 0L);
+            long versionSum = sumVersionDownloads(item.get("versions"));
+            long chosenDownloads = MiniJson.longField(chosenVersion, "downloads", 0L);
+            long dlCount = Math.max(totalDownloads, Math.max(versionSum, chosenDownloads));
             return new WorkshopMod(
                     id, slug, name, author, category, categoryLabel, description,
                     vId, ver, vTitle, fileName, size, sha, dlUrl,
@@ -465,6 +467,72 @@ final class AndroidWorkshopClient {
             return buildDirectModFromItem(item, id, kind, dlUrl, sha, size, true);
         }
         return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static long sumVersionDownloads(Object rawVersions) {
+        if (!(rawVersions instanceof List<?>)) return 0L;
+        long sum = 0L;
+        for (Object obj : (List<?>) rawVersions) {
+            if (!(obj instanceof Map<?, ?>)) continue;
+            Map<String, Object> ver = (Map<String, Object>) obj;
+            long d = MiniJson.longField(ver, "downloads", 0L);
+            if (d > 0L) sum += d;
+        }
+        return sum;
+    }
+
+    static String normalizeVersion(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        while (s.startsWith("v") || s.startsWith("V")) {
+            s = s.substring(1).trim();
+        }
+        return s.toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean versionsEquivalent(String a, String b) {
+        String na = normalizeVersion(a);
+        String nb = normalizeVersion(b);
+        if (na.equals(nb)) return true;
+        if (na.isEmpty() || nb.isEmpty()) return false;
+        String[] pa = na.split("\\.");
+        String[] pb = nb.split("\\.");
+        for (String p : pa) {
+            if (!p.matches("\\d+")) return false;
+        }
+        for (String p : pb) {
+            if (!p.matches("\\d+")) return false;
+        }
+        int len = Math.max(pa.length, pb.length);
+        for (int i = 0; i < len; i++) {
+            long va = i < pa.length ? Long.parseLong(pa[i]) : 0L;
+            long vb = i < pb.length ? Long.parseLong(pb[i]) : 0L;
+            if (va != vb) return false;
+        }
+        return true;
+    }
+
+    static boolean hasModUpdate(
+            String installedVersion,
+            String installedSha256,
+            String remoteVersion,
+            String remoteSha256,
+            boolean isXspkgModule) {
+        if (isXspkgModule) {
+            return false;
+        }
+        String instSha = installedSha256 == null ? "" : installedSha256.trim().toLowerCase(Locale.ROOT);
+        String remSha = remoteSha256 == null ? "" : remoteSha256.trim().toLowerCase(Locale.ROOT);
+        if (PayloadDownloadManager.isValidSha256(instSha) && PayloadDownloadManager.isValidSha256(remSha)) {
+            return !instSha.equals(remSha);
+        }
+        String instVer = normalizeVersion(installedVersion);
+        String remVer = normalizeVersion(remoteVersion);
+        if (instVer.isEmpty() || remVer.isEmpty()) {
+            return false;
+        }
+        return !versionsEquivalent(instVer, remVer);
     }
 
     @SuppressWarnings("unchecked")

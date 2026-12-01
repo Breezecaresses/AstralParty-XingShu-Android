@@ -55,32 +55,40 @@ final class PlatformAccountClient {
         final String token;
         final PlatformUser user;
         final Map<String, String> reactions;
+        final Map<String, List<String>> reactionsMulti;
 
-        SessionResult(String token, PlatformUser user, Map<String, String> reactions) {
+        SessionResult(String token, PlatformUser user, Map<String, String> reactions, Map<String, List<String>> reactionsMulti) {
             this.token = token == null ? "" : token;
             this.user = user;
             this.reactions = reactions == null ? Collections.emptyMap() : reactions;
+            this.reactionsMulti = reactionsMulti == null ? Collections.emptyMap() : reactionsMulti;
         }
     }
 
     static final class ReactionUpdateResult {
         final String modId;
         final String viewerEmoteId;
+        final List<String> viewerEmoteIds;
         final List<ReactionEntry> reactions;
         final int reactionTotal;
         final Map<String, String> userReactions;
+        final Map<String, List<String>> userReactionsMulti;
 
         ReactionUpdateResult(
                 String modId,
                 String viewerEmoteId,
+                List<String> viewerEmoteIds,
                 List<ReactionEntry> reactions,
                 int reactionTotal,
-                Map<String, String> userReactions) {
+                Map<String, String> userReactions,
+                Map<String, List<String>> userReactionsMulti) {
             this.modId = modId == null ? "" : modId;
             this.viewerEmoteId = viewerEmoteId == null ? "" : viewerEmoteId;
+            this.viewerEmoteIds = viewerEmoteIds == null ? Collections.emptyList() : viewerEmoteIds;
             this.reactions = reactions == null ? Collections.emptyList() : reactions;
             this.reactionTotal = Math.max(0, reactionTotal);
             this.userReactions = userReactions == null ? Collections.emptyMap() : userReactions;
+            this.userReactionsMulti = userReactionsMulti == null ? Collections.emptyMap() : userReactionsMulti;
         }
     }
 
@@ -104,7 +112,9 @@ final class PlatformAccountClient {
         if (token.isEmpty() || user == null) {
             throw new IOException("登录响应缺少有效账号凭据");
         }
-        return new SessionResult(token, user, parseUserReactions(MiniJson.objectField(resp, "reactions")));
+        Map<String, String> legacyReactions = parseUserReactions(MiniJson.objectField(resp, "reactions"));
+        Map<String, List<String>> multiReactions = parseUserReactionsMulti(MiniJson.objectField(resp, "reactionsMulti"), legacyReactions);
+        return new SessionResult(token, user, legacyReactions, multiReactions);
     }
 
     static SessionResult register(String username, String password, String displayName, String deviceLabel) throws Exception {
@@ -120,7 +130,9 @@ final class PlatformAccountClient {
         if (token.isEmpty() || user == null) {
             throw new IOException("注册响应缺少有效账号凭据");
         }
-        return new SessionResult(token, user, parseUserReactions(MiniJson.objectField(resp, "reactions")));
+        Map<String, String> legacyReactions = parseUserReactions(MiniJson.objectField(resp, "reactions"));
+        Map<String, List<String>> multiReactions = parseUserReactionsMulti(MiniJson.objectField(resp, "reactionsMulti"), legacyReactions);
+        return new SessionResult(token, user, legacyReactions, multiReactions);
     }
 
     static SessionResult fetchMe(String token) throws Exception {
@@ -129,7 +141,9 @@ final class PlatformAccountClient {
         if (user == null) {
             throw new UnauthorizedException("星枢平台会话已过期");
         }
-        return new SessionResult(token, user, parseUserReactions(MiniJson.objectField(resp, "reactions")));
+        Map<String, String> legacyReactions = parseUserReactions(MiniJson.objectField(resp, "reactions"));
+        Map<String, List<String>> multiReactions = parseUserReactionsMulti(MiniJson.objectField(resp, "reactionsMulti"), legacyReactions);
+        return new SessionResult(token, user, legacyReactions, multiReactions);
     }
 
     static void logout(String token) {
@@ -140,17 +154,35 @@ final class PlatformAccountClient {
     }
 
     static ReactionUpdateResult setModReaction(String token, String modId, String emoteId, String action) throws Exception {
+        return setModReaction(token, null, modId, emoteId, action);
+    }
+
+    static ReactionUpdateResult setModReaction(String token, String guestId, String modId, String emoteId, String action) throws Exception {
+        String cleanToken = token == null ? "" : token.trim();
+        String cleanGuest = guestId == null ? "" : guestId.trim();
         JSONObject body = new JSONObject();
         body.put("modId", modId == null ? "" : modId);
         body.put("emoteId", emoteId == null ? "" : emoteId);
         body.put("action", action == null ? "toggle" : action);
-        Map<String, Object> resp = requestJson("POST", "/api/platform/reactions/set", token, body.toString());
+        if (cleanToken.isEmpty() && !cleanGuest.isEmpty()) {
+            body.put("guestId", cleanGuest);
+        }
+        Map<String, Object> resp = requestJson("POST", "/api/platform/reactions/set", cleanToken.isEmpty() ? null : cleanToken, body.toString());
+        return parseReactionUpdateResponse(resp);
+    }
+
+    static ReactionUpdateResult parseReactionUpdateResponse(Map<String, Object> resp) {
         String respModId = MiniJson.stringField(resp, "modId");
         String viewerEmoteId = MiniJson.stringField(resp, "viewerEmoteId");
+        List<String> viewerEmoteIds = parseStringList(resp.get("viewerEmoteIds"));
+        if (viewerEmoteIds.isEmpty() && !viewerEmoteId.isEmpty()) {
+            viewerEmoteIds = Collections.singletonList(viewerEmoteId);
+        }
         List<ReactionEntry> reactions = parseReactionList(resp.get("reactions"));
         int total = (int) MiniJson.longField(resp, "reactionTotal", 0L);
         Map<String, String> userReactions = parseUserReactions(MiniJson.objectField(resp, "userReactions"));
-        return new ReactionUpdateResult(respModId, viewerEmoteId, reactions, total, userReactions);
+        Map<String, List<String>> userReactionsMulti = parseUserReactionsMulti(MiniJson.objectField(resp, "userReactionsMulti"), userReactions);
+        return new ReactionUpdateResult(respModId, viewerEmoteId, viewerEmoteIds, reactions, total, userReactions, userReactionsMulti);
     }
 
     @SuppressWarnings("unchecked")
@@ -190,6 +222,43 @@ final class PlatformAccountClient {
             String v = e.getValue() == null ? "" : String.valueOf(e.getValue()).trim();
             if (!k.isEmpty() && !v.isEmpty()) {
                 out.put(k, v);
+            }
+        }
+        return out;
+    }
+
+    static List<String> parseStringList(Object raw) {
+        if (!(raw instanceof List<?>)) return Collections.emptyList();
+        List<String> out = new ArrayList<>();
+        for (Object item : (List<?>) raw) {
+            if (item == null) continue;
+            String s = String.valueOf(item).trim();
+            if (!s.isEmpty() && !out.contains(s)) {
+                out.add(s);
+            }
+        }
+        return out.isEmpty() ? Collections.emptyList() : Collections.unmodifiableList(out);
+    }
+
+    static Map<String, List<String>> parseUserReactionsMulti(Map<String, Object> multiMap, Map<String, String> legacyFallback) {
+        Map<String, List<String>> out = new LinkedHashMap<>();
+        if (multiMap != null && !multiMap.isEmpty()) {
+            for (Map.Entry<String, Object> e : multiMap.entrySet()) {
+                String k = e.getKey() == null ? "" : e.getKey().trim();
+                if (k.isEmpty()) continue;
+                List<String> emotes = parseStringList(e.getValue());
+                if (!emotes.isEmpty()) {
+                    out.put(k, emotes);
+                }
+            }
+        }
+        if (out.isEmpty() && legacyFallback != null && !legacyFallback.isEmpty()) {
+            for (Map.Entry<String, String> e : legacyFallback.entrySet()) {
+                String k = e.getKey() == null ? "" : e.getKey().trim();
+                String v = e.getValue() == null ? "" : e.getValue().trim();
+                if (!k.isEmpty() && !v.isEmpty()) {
+                    out.put(k, Collections.singletonList(v));
+                }
             }
         }
         return out;

@@ -45,6 +45,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,6 +77,10 @@ internal fun ModsScreen(
         else activeModules.filter { it.group == selectedGroup }
     }
     val isTablet = LocalConfiguration.current.screenWidthDp >= 600
+
+    LaunchedEffect(Unit) {
+        controller.refreshWorkshopAsync(userInitiated = false)
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -717,6 +722,20 @@ private fun InstalledModCard(
     controller: AppController,
     modifier: Modifier = Modifier,
 ) {
+    val workshopMod = remember(entry.id, controller.workshopMods.size) {
+        controller.workshopMods.firstOrNull { it.id == entry.id }
+    }
+    val hasUpdate = remember(entry.id, entry.version, entry.sha256, workshopMod) {
+        workshopMod != null &&
+            workshopMod.androidInstallable &&
+            AndroidWorkshopClient.hasModUpdate(
+                entry.version,
+                entry.sha256,
+                workshopMod.version,
+                workshopMod.sha256,
+                entry.isXspkgModule() || workshopMod.isXspkgModule(),
+            )
+    }
     OutlinedCard(
         modifier = modifier,
         colors = CardDefaults.outlinedCardColors(
@@ -728,24 +747,56 @@ private fun InstalledModCard(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = entry.name.ifEmpty { entry.id },
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = entry.name.ifEmpty { entry.id },
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (hasUpdate && workshopMod != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(999.dp),
+                        ) {
+                            Text(
+                                text = "可更新 v${workshopMod.version}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = "${if (entry.isXspkgModule()) "优化模块 (.xspkg)" else "贴图包 (modimg)"} · v${entry.version} · 文件 ${entry.presentCount}/${maxOf(1, entry.declaredCount)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            if (hasUpdate && workshopMod != null) {
+                Button(
+                    onClick = { controller.downloadAndInstallWorkshopMod(workshopMod) },
+                    enabled = !controller.modTaskBusy && !controller.busy,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Icon(Icons.Rounded.SystemUpdateAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("更新")
+                }
+            }
             OutlinedButton(
                 onClick = { controller.removeInstalledMod(entry) },
                 enabled = !controller.modTaskBusy && !controller.busy,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             ) {
                 Text("卸载")
             }

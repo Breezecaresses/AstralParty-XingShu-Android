@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import io.github.muntashirakon.adb.android.AdbMdns
+import org.json.JSONArray
 import org.json.JSONObject
 import rikka.shizuku.Shizuku
 import java.io.ByteArrayOutputStream
@@ -47,6 +48,7 @@ import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -252,7 +254,7 @@ internal class AppController(private val activity: Activity) {
     var platformAuthBusy by mutableStateOf(false)
     var platformAuthError by mutableStateOf("")
     var showPlatformLoginDialog by mutableStateOf(false)
-    val platformUserReactions = mutableStateMapOf<String, String>()
+    val platformUserReactions = mutableStateMapOf<String, List<String>>()
     var reactionBusyModId by mutableStateOf<String?>(null)
     var emotePickerMod by mutableStateOf<AndroidWorkshopClient.WorkshopMod?>(null)
     var pendingReactionAfterLogin by mutableStateOf<Pair<AndroidWorkshopClient.WorkshopMod, String>?>(null)
@@ -435,6 +437,8 @@ internal class AppController(private val activity: Activity) {
         platformToken = prefs.getString("platformToken", "") ?: ""
         if (platformToken.isNotBlank()) {
             refreshPlatformAccountAsync()
+        } else {
+            loadGuestReactionsMultiIntoState()
         }
     }
 
@@ -1742,19 +1746,55 @@ internal class AppController(private val activity: Activity) {
 
     // ---- XingShu Platform Account & Emote Reactions ----
 
+    private fun getOrCreateGuestReactionId(): String {
+        val existing = prefs.getString("workshopGuestReactionId", "")?.trim().orEmpty()
+        if (existing.matches(Regex("^[A-Za-z0-9_-]{8,64}$"))) {
+            return existing
+        }
+        val created = "g_" + UUID.randomUUID().toString().replace("-", "")
+        prefs.edit().putString("workshopGuestReactionId", created).apply()
+        return created
+    }
+
+    private fun loadGuestReactionsMultiIntoState() {
+        platformUserReactions.clear()
+        val raw = prefs.getString("workshopGuestReactionsMulti", "")?.trim().orEmpty()
+        if (!raw.startsWith("{")) return
+        try {
+            val parsed = MiniJson.parseObject(raw)
+            val multi = PlatformAccountClient.parseUserReactionsMulti(parsed, null)
+            platformUserReactions.putAll(multi)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun saveGuestReactionsMultiFromState() {
+        try {
+            val obj = JSONObject()
+            for ((modId, emotes) in platformUserReactions) {
+                if (modId.isBlank() || emotes.isEmpty()) continue
+                val arr = JSONArray()
+                emotes.forEach { if (it.isNotBlank()) arr.put(it) }
+                if (arr.length() > 0) obj.put(modId, arr)
+            }
+            prefs.edit().putString("workshopGuestReactionsMulti", obj.toString()).apply()
+        } catch (_: Exception) {
+        }
+    }
+
     private fun applyPlatformSession(session: PlatformAccountClient.SessionResult) {
         platformToken = session.token
         prefs.edit().putString("platformToken", session.token).apply()
         platformUser = session.user
         platformUserReactions.clear()
-        platformUserReactions.putAll(session.reactions)
+        platformUserReactions.putAll(session.reactionsMulti)
     }
 
     private fun clearPlatformSession() {
         platformToken = ""
         platformUser = null
-        platformUserReactions.clear()
         prefs.edit().remove("platformToken").apply()
+        loadGuestReactionsMultiIntoState()
     }
 
     fun refreshPlatformAccountAsync() {
@@ -1859,18 +1899,24 @@ internal class AppController(private val activity: Activity) {
     fun toggleModReaction(mod: AndroidWorkshopClient.WorkshopMod, emoteId: String, action: String = "toggle") {
         val cleanEmote = emoteId.trim()
         if (mod.id.isBlank()) return
-        if (platformToken.isBlank() || platformUser == null) {
-            pendingReactionAfterLogin = mod to cleanEmote
-            platformAuthError = ""
-            showPlatformLoginDialog = true
-            return
-        }
         if (reactionBusyModId != null) return
-        val tok = platformToken
+        val tok = if (platformToken.isNotBlank() && platformUser != null) platformToken.trim() else ""
+        val guestId = if (tok.isEmpty()) getOrCreateGuestReactionId() else ""
         reactionBusyModId = mod.id
         workshopWorker.execute {
             try {
-                val res = PlatformAccountClient.setModReaction(tok, mod.id, cleanEmote, action)
+                var usedGuest = tok.isEmpty()
+                val res = try {
+                    PlatformAccountClient.setModReaction(tok, guestId, mod.id, cleanEmote, action)
+                } catch (_: PlatformAccountClient.UnauthorizedException) {
+                    // Expired platform token: seamlessly clear session and retry as guest so the click never gets blocked
+                    usedGuest = true
+                    val fallbackGuest = getOrCreateGuestReactionId()
+                    activity.runOnUiThread {
+                        if (!disposed) clearPlatformSession()
+                    }
+                    PlatformAccountClient.setModReaction("", fallbackGuest, mod.id, cleanEmote, action)
+                }
                 activity.runOnUiThread {
                     if (disposed) return@runOnUiThread
                     reactionBusyModId = null
@@ -1887,23 +1933,17 @@ internal class AppController(private val activity: Activity) {
                     } else if (workshopDetailMod?.id == mod.id) {
                         workshopDetailMod = workshopDetailMod?.withReactions(res.reactions, res.reactionTotal)
                     }
-                    if (res.userReactions.isNotEmpty()) {
+                    if (res.userReactionsMulti.isNotEmpty() || action.equals("clear", ignoreCase = true)) {
                         platformUserReactions.clear()
-                        platformUserReactions.putAll(res.userReactions)
-                    } else if (res.viewerEmoteId.isEmpty()) {
+                        platformUserReactions.putAll(res.userReactionsMulti)
+                    } else if (res.viewerEmoteIds.isEmpty()) {
                         platformUserReactions.remove(mod.id)
                     } else {
-                        platformUserReactions[mod.id] = res.viewerEmoteId
+                        platformUserReactions[mod.id] = res.viewerEmoteIds
                     }
-                }
-            } catch (e: PlatformAccountClient.UnauthorizedException) {
-                activity.runOnUiThread {
-                    if (disposed) return@runOnUiThread
-                    reactionBusyModId = null
-                    clearPlatformSession()
-                    pendingReactionAfterLogin = mod to cleanEmote
-                    platformAuthError = e.message ?: "登录已失效，请重新登录"
-                    showPlatformLoginDialog = true
+                    if (usedGuest) {
+                        saveGuestReactionsMultiFromState()
+                    }
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
@@ -2054,6 +2094,25 @@ internal class AppController(private val activity: Activity) {
         }
     }
 
+    fun findInstalledWorkshopMod(mod: AndroidWorkshopClient.WorkshopMod): InstalledModEntry? {
+        return installedMods.firstOrNull {
+            it.id == mod.id ||
+                (mod.fileName.isNotBlank() && it.name.equals(mod.fileName, ignoreCase = true))
+        }
+    }
+
+    fun hasWorkshopModUpdate(mod: AndroidWorkshopClient.WorkshopMod): Boolean {
+        if (!mod.androidInstallable || mod.isXspkgModule()) return false
+        val installed = findInstalledWorkshopMod(mod) ?: return false
+        return AndroidWorkshopClient.hasModUpdate(
+            installed.version,
+            installed.sha256,
+            mod.version,
+            mod.sha256,
+            installed.isXspkgModule() || mod.isXspkgModule(),
+        )
+    }
+
     fun downloadAndInstallWorkshopMod(mod: AndroidWorkshopClient.WorkshopMod) {
         if (!mod.androidInstallable) {
             toast("该模组当前仅提供 PC 端资源包，可在网页版查看详情或等待作者发布手机版。")
@@ -2063,10 +2122,17 @@ internal class AppController(private val activity: Activity) {
             toast("已有 Mod 下载安装任务正在进行中。")
             return
         }
+        val isUpdating = hasWorkshopModUpdate(mod)
         modTaskBusy = true
         val cacheDir = PayloadDownloadManager.cacheDir(appContext)
         val pkg = selectedPackageName
-        modProgress = ModProgressState(mod.id, 0L, mod.sizeBytes, 0L, "正在准备下载 ${mod.name}…")
+        modProgress = ModProgressState(
+            mod.id,
+            0L,
+            mod.sizeBytes,
+            0L,
+            if (isUpdating) "正在准备更新 ${mod.name}…" else "正在准备下载 ${mod.name}…",
+        )
 
         workshopWorker.execute {
             try {
@@ -2130,16 +2196,21 @@ internal class AppController(private val activity: Activity) {
                     if (parsed["ok"] == true) {
                         val fileCount = MiniJson.longField(parsed, "fileCount", 0L)
                         reportSingleWorkshopDownloadAsync(mod.id, mod.versionId, mod.sizeBytes)
-                        toast("安装成功：${mod.name}（共写入 $fileCount 项）")
+                        if (isUpdating) {
+                            val verSuffix = if (mod.version.isNotBlank()) " v${mod.version}" else ""
+                            toast("更新成功：${mod.name}$verSuffix（共写入 $fileCount 项）")
+                        } else {
+                            toast("安装成功：${mod.name}（共写入 $fileCount 项）")
+                        }
                     } else {
-                        toast("安装未完成：${MiniJson.stringField(parsed, "error")}")
+                        toast("${if (isUpdating) "更新" else "安装"}未完成：${MiniJson.stringField(parsed, "error")}")
                     }
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
                     modTaskBusy = false
                     modProgress = ModProgressState()
-                    toast("安装「${mod.name}」失败：${e.message}")
+                    toast("${if (isUpdating) "更新" else "安装"}「${mod.name}」失败：${e.message}")
                 }
             }
         }

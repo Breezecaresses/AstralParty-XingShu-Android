@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.Mood
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
@@ -114,14 +115,19 @@ internal fun WorkshopScreen(controller: AppController) {
     }
 
     val allMods = controller.workshopMods.toList()
+    val installedSnapshot = controller.installedMods.toList()
     val installableCount = remember(allMods) { allMods.count { it.androidInstallable } }
     val communityCount = remember(allMods) { allMods.count { !it.isXspkgModule() } }
     val xspkgCount = remember(allMods) { allMods.count { it.isXspkgModule() } }
+    val updatableCount = remember(allMods, installedSnapshot) {
+        allMods.count { controller.hasWorkshopModUpdate(it) }
+    }
 
-    val filteredMods = remember(allMods, searchQuery, kindFilter) {
+    val filteredMods = remember(allMods, installedSnapshot, searchQuery, kindFilter) {
         val q = searchQuery.trim().lowercase()
         allMods.filter { mod ->
             val kindOk = when (kindFilter) {
+                "updatable" -> controller.hasWorkshopModUpdate(mod)
                 "android" -> mod.androidInstallable
                 "community" -> !mod.isXspkgModule()
                 "xspkg" -> mod.isXspkgModule()
@@ -181,7 +187,7 @@ internal fun WorkshopScreen(controller: AppController) {
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = if (pUser != null) "已登录，点击工坊卡片底部角色表情即可表态回应" else "登录后可为模组发送游戏角色表情回应",
+                            text = if (pUser != null) "已登录，点击工坊卡片底部「加表情」可添加多个角色表情并跨端同步" else "免登录即可为模组添加多个角色表情；登录后可跨设备同步",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -242,15 +248,18 @@ internal fun WorkshopScreen(controller: AppController) {
                         modifier = Modifier.weight(1f),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        val filters = listOf(
-                            "all" to "全部 (${allMods.size})",
-                            "android" to "手机可装 ($installableCount)",
-                            "community" to "社区模组 ($communityCount)",
-                            "xspkg" to "官方优化 ($xspkgCount)",
-                            "card" to "卡牌替换",
-                            "character" to "角色皮肤",
-                            "audio" to "语音/音效",
-                        )
+                        val filters = buildList {
+                            add("all" to "全部 (${allMods.size})")
+                            if (updatableCount > 0) {
+                                add("updatable" to "可更新 ($updatableCount)")
+                            }
+                            add("android" to "手机可装 ($installableCount)")
+                            add("community" to "社区模组 ($communityCount)")
+                            add("xspkg" to "官方优化 ($xspkgCount)")
+                            add("card" to "卡牌替换")
+                            add("character" to "角色皮肤")
+                            add("audio" to "语音/音效")
+                        }
                         items(filters, key = { it.first }) { (key, text) ->
                             FilterChip(
                                 selected = kindFilter == key,
@@ -369,6 +378,10 @@ internal fun WorkshopScreen(controller: AppController) {
     // Detail dialog
     val detailMod = controller.workshopDetailMod
     if (detailMod != null) {
+        val detailInstalled = controller.findInstalledWorkshopMod(detailMod)
+        val detailIsInstalled = detailInstalled != null ||
+            (detailMod.isXspkgModule() && controller.officialModuleStates.containsKey(detailMod.id))
+        val detailHasUpdate = controller.hasWorkshopModUpdate(detailMod)
         AlertDialog(
             onDismissRequest = { controller.workshopDetailMod = null },
             modifier = Modifier.widthIn(max = 680.dp),
@@ -379,6 +392,20 @@ internal fun WorkshopScreen(controller: AppController) {
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text("作者：${detailMod.author} · 版本：v${detailMod.version} · ${detailMod.downloads} 次下载")
+                    if (detailHasUpdate && detailInstalled != null) {
+                        val oldVer = if (detailInstalled.version.isNotBlank()) "v${detailInstalled.version}" else "旧版"
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text(
+                                text = "检测到新版本：当前已装 $oldVer -> 最新 v${detailMod.version}",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
                     Text(
                         buildString {
                             append("适用：")
@@ -422,7 +449,13 @@ internal fun WorkshopScreen(controller: AppController) {
                         },
                         enabled = !controller.modTaskBusy && !controller.busy,
                     ) {
-                        Text("下载并安装")
+                        Text(
+                            when {
+                                detailHasUpdate -> "更新"
+                                detailIsInstalled -> "重新安装"
+                                else -> "下载并安装"
+                            }
+                        )
                     }
                 } else {
                     Button(
@@ -441,18 +474,27 @@ internal fun WorkshopScreen(controller: AppController) {
         )
     }
 
-    // Install confirmation dialog
+    // Install / Update confirmation dialog
     val promptMod = controller.pendingWorkshopPromptMod
     if (promptMod != null) {
+        val promptInstalled = controller.findInstalledWorkshopMod(promptMod)
+        val promptHasUpdate = controller.hasWorkshopModUpdate(promptMod)
         AlertDialog(
             onDismissRequest = { controller.pendingWorkshopPromptMod = null },
-            title = { Text("确认安装「${promptMod.name}」") },
+            title = {
+                Text(if (promptHasUpdate) "确认更新「${promptMod.name}」" else "确认安装「${promptMod.name}」")
+            },
             text = {
                 Text(
-                    if (promptMod.isXspkgModule()) {
-                        "将下载并校验 SHA-256 后写入目标渠道 xingshu/plugins/ 目录（需在「模组」页安装星枢官方插件 Mod 后生效）。"
-                    } else {
-                        "将下载并解压 PNG 贴图资源写入目标渠道 modimg/ 目录；可随时在「模组」页一键卸载。"
+                    when {
+                        promptHasUpdate && promptInstalled != null -> {
+                            val oldVer = if (promptInstalled.version.isNotBlank()) "v${promptInstalled.version}" else "旧版"
+                            "检测到工坊新版本（$oldVer -> v${promptMod.version}）。将下载并通过 SHA-256 校验后覆盖更新目标渠道 modimg/ 目录；可随时在「模组」页一键卸载。"
+                        }
+                        promptMod.isXspkgModule() ->
+                            "将下载并校验 SHA-256 后写入目标渠道 xingshu/plugins/ 目录（需在「模组」页安装星枢官方插件 Mod 后生效）。"
+                        else ->
+                            "将下载并解压 PNG 贴图资源写入目标渠道 modimg/ 目录；可随时在「模组」页一键卸载。"
                     }
                 )
             },
@@ -468,7 +510,7 @@ internal fun WorkshopScreen(controller: AppController) {
                         controller.downloadAndInstallWorkshopMod(promptMod)
                     },
                 ) {
-                    Text("确认安装")
+                    Text(if (promptHasUpdate) "确认更新" else "确认安装")
                 }
             },
         )
@@ -486,9 +528,12 @@ internal fun WorkshopScreen(controller: AppController) {
                 mod = pickerMod,
                 controller = controller,
                 onPick = { emoteId, action ->
-                    controller.emotePickerMod = null
                     controller.toggleModReaction(pickerMod, emoteId, action)
+                    if (action == "clear") {
+                        controller.emotePickerMod = null
+                    }
                 },
+                onClose = { controller.emotePickerMod = null },
             )
         }
     }
@@ -505,9 +550,9 @@ private fun EmoteReactionBar(
     mod: AndroidWorkshopClient.WorkshopMod,
     controller: AppController,
 ) {
-    val viewerEmoteId = controller.platformUserReactions[mod.id] ?: ""
+    val viewerEmoteIds = controller.platformUserReactions[mod.id].orEmpty()
     val busy = controller.reactionBusyModId == mod.id
-    val items = mod.reactions.take(8)
+    val items = mod.reactions
 
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
@@ -515,7 +560,7 @@ private fun EmoteReactionBar(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         items.forEach { entry ->
-            val selected = viewerEmoteId == entry.emoteId
+            val selected = entry.emoteId in viewerEmoteIds
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
@@ -526,7 +571,7 @@ private fun EmoteReactionBar(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
                     .clickable(enabled = !busy) {
-                        controller.toggleModReaction(mod, entry.emoteId)
+                        controller.toggleModReaction(mod, entry.emoteId, "toggle")
                     },
             ) {
                 Row(
@@ -554,8 +599,8 @@ private fun EmoteReactionBar(
 
         Surface(
             shape = RoundedCornerShape(999.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
             modifier = Modifier
                 .clip(RoundedCornerShape(999.dp))
                 .clickable(enabled = !busy) {
@@ -563,7 +608,7 @@ private fun EmoteReactionBar(
                 },
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -578,9 +623,9 @@ private fun EmoteReactionBar(
                     )
                 }
                 Text(
-                    text = if (viewerEmoteId.isNotEmpty()) "更换回应" else "表情回应",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = "加表情",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
         }
@@ -592,9 +637,11 @@ private fun EmotePickerSheetContent(
     mod: AndroidWorkshopClient.WorkshopMod,
     controller: AppController,
     onPick: (String, String) -> Unit,
+    onClose: () -> Unit,
 ) {
     var selectedGroupId by remember { mutableStateOf("featured") }
-    val viewerEmoteId = controller.platformUserReactions[mod.id] ?: ""
+    val viewerEmoteIds = controller.platformUserReactions[mod.id].orEmpty()
+    val busy = controller.reactionBusyModId == mod.id
     val displayEmotes = remember(selectedGroupId) {
         if (selectedGroupId == "featured") {
             GameEmoteCatalog.FEATURED
@@ -615,20 +662,29 @@ private fun EmotePickerSheetContent(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("选择角色表情回应", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                Text("添加角色表情", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                 Text(
-                    text = mod.name,
+                    text = if (viewerEmoteIds.isNotEmpty()) {
+                        "${mod.name} · 已添加 ${viewerEmoteIds.size} 个（可连续多选）"
+                    } else {
+                        "${mod.name} · 支持免登录连续添加多个表情"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (viewerEmoteId.isNotEmpty()) {
-                TextButton(onClick = { onPick(viewerEmoteId, "remove") }) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("清除我的回应")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (viewerEmoteIds.isNotEmpty()) {
+                    TextButton(enabled = !busy, onClick = { onPick("", "clear") }) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("清空")
+                    }
+                }
+                TextButton(onClick = onClose) {
+                    Text("完成")
                 }
             }
         }
@@ -659,7 +715,7 @@ private fun EmotePickerSheetContent(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             gridItems(displayEmotes, key = { it.id }) { emote ->
-                val isSelected = viewerEmoteId == emote.id
+                val isSelected = emote.id in viewerEmoteIds
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
@@ -669,7 +725,7 @@ private fun EmotePickerSheetContent(
                     ),
                     modifier = Modifier
                         .clip(RoundedCornerShape(14.dp))
-                        .clickable { onPick(emote.id, "toggle") },
+                        .clickable(enabled = !busy) { onPick(emote.id, "toggle") },
                 ) {
                     Column(
                         modifier = Modifier.padding(8.dp),
@@ -716,7 +772,7 @@ private fun PlatformLoginDialog(controller: AppController) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "登录或注册独立的星枢平台账号后，即可在手机端工坊发送游戏角色表情回应，并与网页端/电脑端同步。",
+                    text = "登录或注册星枢平台账号后，可将表情表态与收藏跨设备同步（未登录也可免登录直接为模组加表情）。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -879,15 +935,17 @@ private fun EmoteStickerView(
 }
 
 @Composable
-private fun BadgeChip(label: String) {
+private fun BadgeChip(label: String, highlighted: Boolean = false) {
     Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer,
+        color = if (highlighted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
         shape = RoundedCornerShape(999.dp),
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
+            ),
+            color = if (highlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
         )
     }
@@ -908,16 +966,22 @@ private fun WorkshopModCard(
         }
     }
     val thumb = if (previewUrl.isNotBlank()) controller.thumbnails[previewUrl] else null
-    val isInstalled = remember(
-        mod.id,
-        mod.fileName,
-        controller.installedMods.size,
-        controller.officialModuleStates.size,
-    ) {
-        controller.installedMods.any {
-            it.id == mod.id ||
-                (mod.fileName.isNotBlank() && it.name.equals(mod.fileName, ignoreCase = true))
-        } || (mod.isXspkgModule() && controller.officialModuleStates.containsKey(mod.id))
+    val installedList = controller.installedMods.toList()
+    val installedEntry = remember(mod.id, mod.fileName, installedList) {
+        controller.findInstalledWorkshopMod(mod)
+    }
+    val isInstalled = installedEntry != null ||
+        (mod.isXspkgModule() && controller.officialModuleStates.containsKey(mod.id))
+    val hasUpdate = remember(mod.id, mod.version, mod.sha256, mod.androidInstallable, installedEntry) {
+        installedEntry != null &&
+            mod.androidInstallable &&
+            AndroidWorkshopClient.hasModUpdate(
+                installedEntry.version,
+                installedEntry.sha256,
+                mod.version,
+                mod.sha256,
+                installedEntry.isXspkgModule() || mod.isXspkgModule(),
+            )
     }
     val isCached = remember(mod.sha256, mod.sizeBytes, controller.cacheBytes) {
         mod.androidInstallable &&
@@ -997,7 +1061,9 @@ private fun WorkshopModCard(
                     if (mod.androidInstallable) mod.platformLabel.ifEmpty { "手机端 (PE)" }
                     else "仅 PC 端"
                 )
-                if (isInstalled) {
+                if (hasUpdate) {
+                    BadgeChip("有更新", highlighted = true)
+                } else if (isInstalled) {
                     BadgeChip("已安装")
                 } else if (isCached) {
                     BadgeChip("已缓存")
@@ -1050,9 +1116,19 @@ private fun WorkshopModCard(
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(
+                            imageVector = if (hasUpdate) Icons.Rounded.SystemUpdateAlt else Icons.Rounded.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (isInstalled) "重新安装" else "下载并安装")
+                        Text(
+                            when {
+                                hasUpdate -> "更新"
+                                isInstalled -> "重新安装"
+                                else -> "下载并安装"
+                            }
+                        )
                     }
                 } else {
                     FilledTonalButton(

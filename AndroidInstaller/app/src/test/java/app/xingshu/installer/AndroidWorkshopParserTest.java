@@ -130,4 +130,60 @@ public final class AndroidWorkshopParserTest {
         assertTrue(sorted.get(2).androidInstallable);
         assertTrue(sorted.get(2).isXspkgModule());
     }
+
+    @Test public void preservesTotalModDownloadsWhenNewVersionHasZeroDownloads() throws Exception {
+        String shaV14Pe = "0e519028f52eb6c32b10b2030b9c6bf6dd03d374112a1fc0d2494ceb3fe7263d";
+        String shaV13Pe = "bc7dd5bd9040dbd4d5f64ce2d139cc7128d32858b818e4d3685b78e59684d9ef";
+        String detailJson = "{\"item\":{"
+            + "\"id\":\"xingshu.community.nunnan-cards\","
+            + "\"slug\":\"nunnan-cards\","
+            + "\"name\":\"NunNan 系列卡牌替换汉化 Mod v1.4\","
+            + "\"author\":\"抚夏不是拂夏\","
+            + "\"category\":\"card\","
+            + "\"categoryLabel\":\"卡牌替换\","
+            + "\"downloads\":160,"
+            + "\"versions\":["
+            + "  {\"id\":\"v1.4.0-pc\",\"version\":\"1.4.0\",\"platforms\":[\"STEAM_CN\"],\"installKind\":\"bundle_mod\",\"sizeBytes\":14523626,\"sha256\":\"1497dd5aa86866a82868dc4b76677cc2da436e6025febfd5dd443a823ba78b80\",\"downloadUrl\":\"/api/workshop/mods/xingshu.community.nunnan-cards/versions/v1.4.0-pc/download\",\"downloads\":0},"
+            + "  {\"id\":\"v1.4.0-pe\",\"version\":\"1.4.0\",\"platforms\":[\"ANDROID_CN\"],\"installKind\":\"external_archive\",\"sizeBytes\":13385878,\"sha256\":\"" + shaV14Pe + "\",\"downloadUrl\":\"/api/workshop/mods/xingshu.community.nunnan-cards/versions/v1.4.0-pe/download\",\"downloads\":0},"
+            + "  {\"id\":\"v1.3.0-pc\",\"version\":\"1.3.0\",\"platforms\":[\"STEAM_CN\"],\"installKind\":\"bundle_mod\",\"sizeBytes\":12205692,\"sha256\":\"b23d0db74c79a385ecda0d3902f405ae1cf33820fb05c820340e43cfe80de524\",\"downloadUrl\":\"/api/workshop/mods/xingshu.community.nunnan-cards/versions/v1.3.0-pc/download\",\"downloads\":79},"
+            + "  {\"id\":\"v1.3.0-pe\",\"version\":\"1.3.0\",\"platforms\":[\"ANDROID_CN\"],\"installKind\":\"external_archive\",\"sizeBytes\":11222485,\"sha256\":\"" + shaV13Pe + "\",\"downloadUrl\":\"/api/workshop/mods/xingshu.community.nunnan-cards/versions/v1.3.0-pe/download\",\"downloads\":81}"
+            + "]}}";
+
+        AndroidWorkshopClient.WorkshopMod mod = AndroidWorkshopClient.parseAndroidVersionFromDetail(detailJson);
+        assertNotNull(mod);
+        assertEquals("v1.4.0-pe", mod.versionId);
+        assertEquals("1.4.0", mod.version);
+        assertEquals(160L, mod.downloads);
+    }
+
+    @Test public void detectsWorkshopModUpdateAccurately() {
+        String shaOld = "bc7dd5bd9040dbd4d5f64ce2d139cc7128d32858b818e4d3685b78e59684d9ef";
+        String shaNew = "0e519028f52eb6c32b10b2030b9c6bf6dd03d374112a1fc0d2494ceb3fe7263d";
+
+        assertTrue(AndroidWorkshopClient.hasModUpdate("1.3.0", shaOld, "1.4.0", shaNew, false));
+        assertTrue(AndroidWorkshopClient.hasModUpdate("1.4.0", shaOld, "1.4.0", shaNew, false));
+        assertFalse(AndroidWorkshopClient.hasModUpdate("1.4.0", shaNew, "1.4.0", shaNew, false));
+        assertFalse(AndroidWorkshopClient.hasModUpdate("v1.4", shaNew, "1.4.0", shaNew, false));
+        assertTrue(AndroidWorkshopClient.hasModUpdate("1.3.0", "", "1.4.0", shaNew, false));
+        assertFalse(AndroidWorkshopClient.hasModUpdate("v1.4", "", "1.4.0", shaNew, false));
+        assertFalse(AndroidWorkshopClient.hasModUpdate("1.0.0", shaOld, "1.1.0", shaNew, true));
+    }
+
+    @Test public void parsesMultiEmoteGuestReactionUpdateResponse() throws Exception {
+        String json = "{"
+            + "\"ok\":true,"
+            + "\"viewerEmoteId\":\"mimi_like\","
+            + "\"viewerEmoteIds\":[\"mimi_like\",\"fanny_wow\"],"
+            + "\"reactions\":[{\"emoteId\":\"mimi_like\",\"count\":5},{\"emoteId\":\"fanny_wow\",\"count\":2}],"
+            + "\"reactionTotal\":7"
+            + "}";
+        PlatformAccountClient.ReactionUpdateResult res =
+            PlatformAccountClient.parseReactionUpdateResponse(MiniJson.parseObject(json));
+        assertEquals("mimi_like", res.viewerEmoteId);
+        assertEquals(2, res.viewerEmoteIds.size());
+        assertEquals("mimi_like", res.viewerEmoteIds.get(0));
+        assertEquals("fanny_wow", res.viewerEmoteIds.get(1));
+        assertEquals(7, res.reactionTotal);
+        assertEquals(2, res.reactions.size());
+    }
 }
