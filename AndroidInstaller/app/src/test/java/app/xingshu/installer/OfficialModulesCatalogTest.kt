@@ -8,7 +8,7 @@ import org.junit.Test
 class OfficialModulesCatalogTest {
     @Test
     fun allOfficialModulesMatchExpectedIdsAndSafeFormat() {
-        assertEquals(18, OfficialModulesCatalog.ALL.size)
+        assertEquals(19, OfficialModulesCatalog.ALL.size)
         val expected = listOf(
             "hand-monitor",
             "battle-stats",
@@ -28,9 +28,10 @@ class OfficialModulesCatalogTest {
             "player-combat-hud",
             "credit-guard",
             "lazy-helper",
+            "hand-organizer",
         )
         assertEquals(expected, OfficialModulesCatalog.ALL.map { it.id })
-        assertEquals(18, OfficialModulesCatalog.ALL.map { it.id }.distinct().size)
+        assertEquals(19, OfficialModulesCatalog.ALL.map { it.id }.distinct().size)
         OfficialModulesCatalog.ALL.forEach { mod ->
             assertTrue("Unsafe id: ${mod.id}", OfficialModulesCatalog.isSafeId(mod.id))
             assertTrue(mod.name.isNotBlank())
@@ -79,7 +80,7 @@ class OfficialModulesCatalogTest {
     @Test
     fun csvSerializerDeduplicatesAndRejectsTraversal() {
         val fullCsv = OfficialModulesCatalog.allIdsCsv()
-        assertEquals(18, fullCsv.split(",").size)
+        assertEquals(19, fullCsv.split(",").size)
         assertEquals(
             "hand-monitor,game-speed",
             OfficialModulesCatalog.toSafeCsv(listOf(" hand-monitor ", "../evil", "HAND-MONITOR", "game-speed")),
