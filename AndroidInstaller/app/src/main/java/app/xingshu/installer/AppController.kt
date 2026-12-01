@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.net.VpnService
 import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
@@ -289,6 +290,9 @@ internal class AppController(private val activity: Activity) {
     val detectedTokens = mutableStateListOf<BnSdkTokenExtractor.ChannelToken>()
     var selectedTokenIndex by mutableIntStateOf(0)
     var authStatusText by mutableStateOf("")
+    var packetCaptureRunning by mutableStateOf(false)
+    var packetCaptureStatusText by mutableStateOf("")
+    var packetCaptureInspectedCount by mutableIntStateOf(0)
     @Volatile private var webPollCancelled = false
 
     // Updates
@@ -307,6 +311,13 @@ internal class AppController(private val activity: Activity) {
     var onPickLobbyBgVideoRequest: (() -> Unit)? = null
     var onPickCustomFontRequest: (() -> Unit)? = null
     var onExportLogRequest: ((String) -> Unit)? = null
+    var onRequestVpnConsent: ((Intent) -> Unit)? = null
+
+    private val captureStoreListener = ChannelCaptureStore.Listener {
+        activity.runOnUiThread {
+            if (!disposed) syncPacketCaptureStateFromStore()
+        }
+    }
 
     private val shizukuServiceArgs = Shizuku.UserServiceArgs(
         ComponentName(BuildConfig.APPLICATION_ID, InstallerService::class.java.name)
@@ -387,6 +398,8 @@ internal class AppController(private val activity: Activity) {
         } catch (_: Throwable) {
         }
 
+        ChannelCaptureStore.addListener(captureStoreListener)
+        syncPacketCaptureStateFromStore()
         handleIntent(initialIntent)
         worker.execute {
             try {
@@ -434,6 +447,7 @@ internal class AppController(private val activity: Activity) {
     }
 
     fun onResume() {
+        syncPacketCaptureStateFromStore()
         refreshRootEnvironment()
         if (useRoot && rootConnected && rootInstaller?.connected() == false) {
             rootConnected = false
@@ -478,6 +492,7 @@ internal class AppController(private val activity: Activity) {
     fun dispose() {
         disposed = true
         webPollCancelled = true
+        ChannelCaptureStore.removeListener(captureStoreListener)
         stopMdnsDiscovery()
         try {
             Shizuku.removeBinderReceivedListener(shizukuReceived)
@@ -3018,15 +3033,148 @@ internal class AppController(private val activity: Activity) {
         }
     }
 
+    private fun mergeDetectedTokens(incoming: List<BnSdkTokenExtractor.ChannelToken>, preferIncoming: Boolean) {
+        val merged = linkedMapOf<String, BnSdkTokenExtractor.ChannelToken>()
+        if (preferIncoming) {
+            for (t in incoming) merged["${t.platform}:${t.appId}"] = t
+            for (t in detectedTokens) merged.putIfAbsent("${t.platform}:${t.appId}", t)
+        } else {
+            for (t in detectedTokens) merged["${t.platform}:${t.appId}"] = t
+            for (t in incoming) merged["${t.platform}:${t.appId}"] = t
+        }
+        detectedTokens.clear()
+        detectedTokens.addAll(merged.values)
+        val firstSupported = detectedTokens.indexOfFirst { it.nativeSupported }
+        if (detectedTokens.isEmpty()) {
+            selectedTokenIndex = 0
+        } else if (selectedTokenIndex !in detectedTokens.indices || (preferIncoming && firstSupported >= 0)) {
+            selectedTokenIndex = if (firstSupported >= 0) firstSupported else 0
+        }
+    }
+
+    private fun syncPacketCaptureStateFromStore() {
+        val prevCount = detectedTokens.size
+        packetCaptureRunning = ChannelCaptureStore.isRunning()
+        packetCaptureStatusText = ChannelCaptureStore.statusText()
+        packetCaptureInspectedCount = ChannelCaptureStore.inspectedRequests()
+        val captured = ChannelCaptureStore.snapshotTokens()
+        if (captured.isNotEmpty()) {
+            val hadNew = captured.any { c -> detectedTokens.none { it.sdkToken == c.sdkToken } }
+            mergeDetectedTokens(captured, preferIncoming = true)
+            if (hadNew && detectedTokens.size >= prevCount) {
+                val top = captured.first()
+                authStatusText = "通用抓包已捕获「${top.label}」票据，可直接登录星枢或绑定 QQ。"
+                toast("已通过通用抓包捕获「${top.label}」票据！")
+            }
+        }
+    }
+
+    fun togglePacketCapture() {
+        if (packetCaptureRunning) {
+            stopPacketCapture()
+            return
+        }
+        try {
+            val consent = VpnService.prepare(activity)
+            if (consent != null) {
+                packetCaptureStatusText = "请在系统弹窗中点击「确定」，以开启本机免 Root 通用抓包通道。"
+                val launcher = onRequestVpnConsent
+                if (launcher != null) {
+                    launcher.invoke(consent)
+                } else {
+                    toast("无法拉起系统 VPN 授权弹窗，请重启应用后重试。")
+                }
+            } else {
+                startPacketCaptureService()
+            }
+        } catch (e: Exception) {
+            packetCaptureStatusText = "开启通用抓包失败：${e.message}"
+            toast("开启通用抓包失败：${e.message}")
+        }
+    }
+
+    fun onVpnCapturePermissionResult(granted: Boolean) {
+        if (granted) {
+            startPacketCaptureService()
+        } else {
+            packetCaptureRunning = false
+            packetCaptureStatusText = "您取消了系统 VPN 授权，未能开启通用抓包。"
+            toast("未授权本地 VPN，通用抓包未启动。")
+        }
+    }
+
+    private fun startPacketCaptureService() {
+        val intent = Intent(activity, ChannelPacketCaptureVpnService::class.java).apply {
+            action = ChannelPacketCaptureVpnService.ACTION_START
+            putExtra(ChannelPacketCaptureVpnService.EXTRA_PREFERRED_PACKAGE, selectedPackageName)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                activity.startForegroundService(intent)
+            } else {
+                activity.startService(intent)
+            }
+            packetCaptureRunning = true
+            packetCaptureStatusText = "正在开启通用抓包通道…"
+        } catch (e: Exception) {
+            packetCaptureRunning = false
+            packetCaptureStatusText = "启动通用抓包服务失败：${e.message}"
+            toast("启动通用抓包服务失败：${e.message}")
+        }
+    }
+
+    fun stopPacketCapture() {
+        val intent = Intent(activity, ChannelPacketCaptureVpnService::class.java).apply {
+            action = ChannelPacketCaptureVpnService.ACTION_STOP
+        }
+        try {
+            activity.startService(intent)
+        } catch (_: Exception) {
+            try {
+                activity.stopService(Intent(activity, ChannelPacketCaptureVpnService::class.java))
+            } catch (_: Exception) { }
+        }
+        packetCaptureRunning = false
+        if (packetCaptureStatusText.contains("运行中") || packetCaptureStatusText.contains("正在开启")) {
+            packetCaptureStatusText = "通用抓包已停止。"
+        }
+    }
+
+    fun openInstalledGameWithoutPrivilege() {
+        val pm = activity.packageManager
+        val candidates = linkedSetOf<String>()
+        if (GamePackageCatalog.isValidPackageName(selectedPackageName)) {
+            candidates.add(selectedPackageName)
+        }
+        candidates.addAll(GamePackageCatalog.KNOWN_GAME_PACKAGES)
+        for (pkg in candidates) {
+            val launchIntent = pm.getLaunchIntentForPackage(pkg) ?: continue
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                activity.startActivity(launchIntent)
+                val meta = GamePackageCatalog.classifyPackage(pkg)
+                toast("已拉起 ${meta.label}，登录进入大厅后返回星枢即可。")
+                return
+            } catch (_: Exception) { }
+        }
+        toast("未在本机检测到已安装的《吉星派对》渠道客户端。")
+    }
+
     fun scanChannelTokens() {
         if (authBusy) return
+        val vpnTokens = ChannelCaptureStore.snapshotTokens()
         if (!isPrivilegeReady()) {
+            if (vpnTokens.isNotEmpty()) {
+                mergeDetectedTokens(vpnTokens, preferIncoming = true)
+                authStatusText = "已载入通用抓包捕获的 ${vpnTokens.size} 条渠道票据，可选中后登录星枢或绑定 QQ。"
+                return
+            }
             showConnectSheet = true
-            toast("读取渠道登录日志需要先连接无线调试或 Shizuku。")
+            toast("日志扫描需连接无线调试/Shizuku；或直接点击「通用抓包取票（免Root/全机型）」。")
             return
         }
         authBusy = true
-        authStatusText = "正在扫描手机游戏渠道登录票据…"
+        authStatusText = "正在自动校验日志标签并扫描渠道登录票据…"
         authWorker.execute {
             try {
                 val raw = withPrivilegeBlocking(
@@ -3034,20 +3182,46 @@ internal class AppController(private val activity: Activity) {
                     { it.readChannelLogcat() },
                     { it.readChannelLogcat() },
                 )
-                val tokens = BnSdkTokenExtractor.parseTokensOutput(raw, BnSdkTokenExtractor.appIdForPackage(selectedPackageName))
+                var logTagAutoEnabled = false
+                var logTagGateActive = false
+                var globalLogTag = ""
+                try {
+                    val trimmed = raw.trim()
+                    if (trimmed.startsWith("{")) {
+                        val root = MiniJson.parseObject(trimmed)
+                        logTagAutoEnabled = MiniJson.boolField(root, "logTagAutoEnabled", false)
+                        logTagGateActive = MiniJson.boolField(root, "logTagGateActive", false)
+                        globalLogTag = MiniJson.stringField(root, "globalLogTag")
+                    }
+                } catch (_: Exception) { }
+                val scannedTokens = BnSdkTokenExtractor.parseTokensOutput(
+                    raw,
+                    BnSdkTokenExtractor.appIdForPackage(selectedPackageName),
+                )
+                val combined = ArrayList<BnSdkTokenExtractor.ChannelToken>(scannedTokens.size + vpnTokens.size)
+                combined.addAll(scannedTokens)
+                for (vt in vpnTokens) {
+                    if (combined.none { it.sdkToken == vt.sdkToken }) {
+                        combined.add(vt)
+                    }
+                }
                 activity.runOnUiThread {
                     authBusy = false
                     detectedTokens.clear()
-                    detectedTokens.addAll(tokens)
-                    val firstSupported = tokens.indexOfFirst { it.nativeSupported }
+                    detectedTokens.addAll(combined)
+                    val firstSupported = combined.indexOfFirst { it.nativeSupported }
                     selectedTokenIndex = if (firstSupported >= 0) firstSupported else 0
                     authStatusText = when {
-                        tokens.isEmpty() ->
-                            "暂未发现有效的 BN_DEBUG 登录票据；请先启动渠道游戏登录进大厅一次后再扫描。"
+                        combined.isEmpty() && logTagAutoEnabled ->
+                            "检测到本机默认屏蔽调试日志（log.tag=${globalLogTag.ifEmpty { "E" }}），星枢已自动放行冰鸟 SDK 日志标签；请重启游戏登录进大厅后再点「扫描渠道票据」（或直接用「通用抓包取票」）。"
+                        combined.isEmpty() && logTagGateActive ->
+                            "未发现票据（本机系统默认 log.tag=${globalLogTag.ifEmpty { "E" }}，星枢已放行冰鸟日志标签）；请通过星枢启动或重启游戏登录进大厅后再扫描，或使用「通用抓包取票」。"
+                        combined.isEmpty() ->
+                            "暂未发现有效的 BN_DEBUG 登录票据；请先启动渠道游戏登录进大厅一次后再扫描，或点击下方「通用抓包取票（免Root/全机型）」。"
                         firstSupported < 0 ->
-                            "检测到 ${tokens.size} 条渠道票据（${tokens.first().label}），该联运渠道暂未收录云端密钥，请进游戏内使用「趴绑定 8位码」。"
+                            "检测到 ${combined.size} 条渠道票据（${combined.first().label}），该联运渠道暂未收录云端密钥，请进游戏内使用「趴绑定 8位码」。"
                         else ->
-                            "已发现 ${tokens.size} 条渠道票据，可选中后登录星枢或绑定 QQ。"
+                            "已发现 ${combined.size} 条渠道票据，可选中后登录星枢或绑定 QQ。"
                     }
                 }
             } catch (e: Exception) {

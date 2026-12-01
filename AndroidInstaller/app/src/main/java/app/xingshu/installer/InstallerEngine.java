@@ -313,8 +313,57 @@ final class InstallerEngine {
     );
     private static final Pattern APPID_IN_NAME_PATTERN = Pattern.compile("^(?:java|native)_(1100[0-9]{5})\\.log$");
 
+    private static final String[] BN_SDK_LOG_TAGS = {
+        "BN_DEBUG",
+        "BN_UNITY",
+        "BN_WARN",
+        "Ev_CRASH_OS",
+    };
+
+    static boolean isRestrictiveLogLevel(String raw) {
+        if (raw == null) return false;
+        String up = raw.trim().toUpperCase(Locale.ROOT);
+        return up.equals("E") || up.equals("ERROR")
+            || up.equals("W") || up.equals("WARN")
+            || up.equals("A") || up.equals("ASSERT")
+            || up.equals("S") || up.equals("SILENT");
+    }
+
+    static boolean isVerboseOrDebugLogLevel(String raw) {
+        if (raw == null) return false;
+        String up = raw.trim().toUpperCase(Locale.ROOT);
+        return up.equals("V") || up.equals("VERBOSE") || up.equals("D") || up.equals("DEBUG");
+    }
+
+    /**
+     * Retail ROMs such as vivo OriginOS / OPPO ColorOS / Honor MagicOS often ship with global
+     * `log.tag=E`, silently dropping every D/I/W BnSdk log line. Unrooted `uid=2000` (shell)
+     * and `uid=0` (root) are allowed to set per-tag `log.tag.<TAG>=V`, which overrides the
+     * global gate strictly for BnSdk tags without enabling global log spam.
+     */
+    private static Map<String, Object> ensureBnSdkLogTagsEnabled() {
+        Map<String, Object> meta = new LinkedHashMap<>();
+        String globalTag = commandBestEffort(256, "/system/bin/getprop", "log.tag").trim();
+        String bnDebugBefore = commandBestEffort(256, "/system/bin/getprop", "log.tag.BN_DEBUG").trim();
+        boolean restrictiveGlobal = isRestrictiveLogLevel(globalTag);
+        boolean wasBlocked = restrictiveGlobal && !isVerboseOrDebugLogLevel(bnDebugBefore);
+
+        for (String tag : BN_SDK_LOG_TAGS) {
+            commandBestEffort(256, "/system/bin/setprop", "log.tag." + tag, "V");
+        }
+        String bnDebugAfter = commandBestEffort(256, "/system/bin/getprop", "log.tag.BN_DEBUG").trim();
+        boolean unlockedNow = isVerboseOrDebugLogLevel(bnDebugAfter);
+
+        meta.put("globalLogTag", globalTag);
+        meta.put("logTagGateActive", restrictiveGlobal);
+        meta.put("logTagAutoEnabled", wasBlocked && unlockedNow);
+        meta.put("bnDebugTag", bnDebugAfter);
+        return meta;
+    }
+
     String readChannelTokensJson() {
         try {
+            Map<String, Object> logMeta = ensureBnSdkLogTagsEnabled();
             StringBuilder combined = new StringBuilder();
 
             // Source 1: query full logcat ring buffer for BnSdk tags without -t 4000 / Unity:V noise.
@@ -382,7 +431,10 @@ final class InstallerEngine {
                 item.put("nativeSupported", tok.nativeSupported);
                 out.add(item);
             }
-            return MiniJson.stringify(Collections.singletonMap("tokens", out));
+            Map<String, Object> response = new LinkedHashMap<>();
+            response.put("tokens", out);
+            response.putAll(logMeta);
+            return MiniJson.stringify(response);
         } catch (Exception e) {
             return MiniJson.stringify(Collections.singletonMap("error", friendly(e)));
         }
@@ -537,6 +589,9 @@ final class InstallerEngine {
         try {
             String pkg = GamePackageCatalog.requireValidPackageName(packageName);
             GamePackageCatalog.ChannelMeta meta = GamePackageCatalog.classifyPackage(pkg);
+            // Unlock BnSdk log tags before cold-starting the game so retail ROMs with log.tag=E
+            // (e.g. vivo OriginOS) emit BN_DEBUG/BN_UNITY login lines on first launch.
+            ensureBnSdkLogTagsEnabled();
             try {
                 String resolved = command("/system/bin/cmd", "package", "resolve-activity", "--brief", pkg);
                 String component = "";

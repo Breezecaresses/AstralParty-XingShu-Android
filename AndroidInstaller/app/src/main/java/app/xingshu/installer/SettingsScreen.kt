@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -191,6 +192,67 @@ private fun SettingsAccountSyncCard(controller: AppController) {
                     modifier = Modifier.weight(1f),
                 ) {
                     Text("扫描渠道票据")
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (controller.packetCaptureRunning) {
+                    Button(
+                        onClick = { controller.togglePacketCapture() },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError,
+                        ),
+                    ) {
+                        Text("停止抓包", maxLines = 1, softWrap = false)
+                    }
+                    FilledTonalButton(
+                        onClick = { controller.openInstalledGameWithoutPrivilege() },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("打开游戏", maxLines = 1, softWrap = false)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { controller.togglePacketCapture() },
+                        enabled = !controller.authBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("通用抓包取票（免Root/全机型）", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+
+            if (controller.packetCaptureStatusText.isNotBlank()) {
+                Surface(
+                    color = if (controller.packetCaptureRunning) {
+                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    val reqSuffix = if (controller.packetCaptureRunning && controller.packetCaptureInspectedCount > 0) {
+                        "\n已监听到 ${controller.packetCaptureInspectedCount} 次冰鸟接口通信"
+                    } else {
+                        ""
+                    }
+                    Text(
+                        text = controller.packetCaptureStatusText + reqSuffix,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (controller.packetCaptureRunning) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
                 }
             }
 

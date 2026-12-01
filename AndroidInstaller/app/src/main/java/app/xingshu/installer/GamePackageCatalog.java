@@ -13,6 +13,26 @@ import java.util.regex.Pattern;
 /** Package validation and multi-channel metadata shared between privileged engine and UI. */
 final class GamePackageCatalog {
     static final String DEFAULT_PACKAGE = "com.feimo.astralparty";
+    static final String[] KNOWN_GAME_PACKAGES = {
+        "com.feimo.astralparty",
+        "com.feimo.jxpd.mi",
+        "com.feimo.astralparty.bilibili",
+        "com.feimo.jxpd.bili",
+        "com.feimo.astralparty.huawei",
+        "com.feimo.jxpd.huawei",
+        "com.jxpd.feimo.nearme.gamecenter",
+        "com.feimo.astralparty.nearme.gamecenter",
+        "com.feimo.jxpd.nearme.gamecenter",
+        "com.feimo.astralparty.vivo",
+        "com.feimo.jxpd.vivo",
+        "com.jxpd.feimo.vivo",
+        "com.jxpd.feimo.m4399",
+        "com.feimo.jxpd.m4399",
+        "com.feimo.astralparty.m4399",
+        "com.feimo.jxpd.meizu",
+        "com.feimo.jxpd.honor",
+        "com.tencent.tmgp.astralparty",
+    };
     private static final Pattern PKG_PATTERN = Pattern.compile("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+");
     private static final Pattern VERSION_NAME_PATTERN = Pattern.compile("(?m)^\\s*versionName=(\\S+)\\s*$");
 

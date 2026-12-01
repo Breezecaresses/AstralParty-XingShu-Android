@@ -1,5 +1,6 @@
 package app.xingshu.installer
 
+import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -9,6 +10,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 
 class MainActivity : ComponentActivity() {
     private lateinit var controller: AppController
+
+    private val requestVpnCapture = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        controller.onVpnCapturePermissionResult(result.resultCode == Activity.RESULT_OK)
+    }
 
     private val pickLocalArchive = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -68,6 +75,9 @@ class MainActivity : ComponentActivity() {
             }
             onExportLogRequest = { defaultName ->
                 exportLogFile.launch(defaultName)
+            }
+            onRequestVpnConsent = { vpnIntent ->
+                requestVpnCapture.launch(vpnIntent)
             }
         }
         controller.initialize(intent)

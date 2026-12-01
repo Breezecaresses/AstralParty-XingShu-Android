@@ -105,6 +105,8 @@ final class BnSdkTokenExtractor {
                 return new ChannelToken("TAPTAP", id, "TapTap 安卓", userId, sdkToken, true);
             case "110001958":
                 return new ChannelToken("TAPTAP", id, "TapTap", userId, sdkToken, true);
+            case "110001940":
+                return new ChannelToken("BILIBILI", id, "哔哩哔哩安卓 (B站)", userId, sdkToken, true);
             case "110001957":
                 return new ChannelToken("BILIBILI", id, "哔哩哔哩 (B站)", userId, sdkToken, true);
             case "110001941":

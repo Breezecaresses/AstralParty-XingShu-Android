@@ -442,17 +442,29 @@ internal fun XingShuMobileApp(controller: AppController) {
                             if (controller.authStatusText.isNotBlank()) {
                                 Text(controller.authStatusText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                             }
-                            Text("请先扫描已登录的官方/小米渠道票据，或点击「去登录星枢」完成网页授权。", style = MaterialTheme.typography.bodySmall)
+                            if (controller.packetCaptureStatusText.isNotBlank()) {
+                                Text(controller.packetCaptureStatusText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                            }
+                            Text("可使用免 Root「通用抓包取票」（全机型适用），或扫描渠道日志 / 网页授权登录星枢。", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 },
                 dismissButton = {
-                    if (session == null && nativeTok == null && controller.isPrivilegeReady()) {
-                        TextButton(
-                            onClick = { controller.scanChannelTokens() },
-                            enabled = !controller.authBusy,
-                        ) {
-                            Text(if (controller.authBusy) "扫描中…" else "扫描渠道票据")
+                    if (session == null && nativeTok == null) {
+                        if (controller.isPrivilegeReady()) {
+                            TextButton(
+                                onClick = { controller.scanChannelTokens() },
+                                enabled = !controller.authBusy,
+                            ) {
+                                Text(if (controller.authBusy) "扫描中…" else "扫描日志")
+                            }
+                        } else {
+                            TextButton(
+                                onClick = { controller.togglePacketCapture() },
+                                enabled = !controller.authBusy,
+                            ) {
+                                Text(if (controller.packetCaptureRunning) "停止抓包" else "通用抓包")
+                            }
                         }
                     } else {
                         TextButton(onClick = { controller.dismissQqHandoff() }) {
