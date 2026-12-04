@@ -15,31 +15,43 @@ from android_payload import previous_hashes, validate_baseline_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
 
-DEFAULT_CANDIDATE_URL = 'https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/assets/launcher-runtime/android-preview8.36/candidate.__data'
-DEFAULT_VANILLA_URL = 'https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/assets/launcher-runtime/android-preview8.36/vanilla.__data'
+RUNTIME_URL_PREFIX = 'https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/assets/launcher-runtime/'
+RUNTIME_SLUG_RE = re.compile(r'(android-preview[0-9A-Za-z._-]+)$')
+URL_RUNTIME_SLUG_RE = re.compile(r'/(android-preview[0-9A-Za-z._-]+)/')
 
 def sha(path): return hashlib.sha256(path.read_bytes()).hexdigest()
 
-def validate_https_url(url, label):
-    if not isinstance(url, str) or not url.startswith('https://astralparty-xingshu.lanxichaxu.cn/'):
+def resolve_https_url(url, runtime_version, filename, label):
+    slug_m = RUNTIME_SLUG_RE.search(runtime_version or '')
+    expected_slug = slug_m.group(1) if slug_m else None
+    raw = (url or '').strip()
+    if not raw:
+        if not expected_slug:
+            raise RuntimeError(f'Cannot auto-derive {label} from runtimeVersion={runtime_version!r}')
+        raw = f'{RUNTIME_URL_PREFIX}{expected_slug}/{filename}'
+    if not raw.startswith('https://astralparty-xingshu.lanxichaxu.cn/'):
         raise RuntimeError(f'Invalid {label}: expected official XingShu HTTPS URL')
-    return url
+    if expected_slug:
+        url_slug_m = URL_RUNTIME_SLUG_RE.search(raw)
+        if url_slug_m and url_slug_m.group(1) != expected_slug:
+            raise RuntimeError(f'{label} directory mismatch: {url_slug_m.group(1)!r} != {expected_slug!r}')
+    return raw
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--manifest',type=Path,required=True)
     p.add_argument('--vanilla',type=Path,required=True)
-    p.add_argument('--candidate-url',default=DEFAULT_CANDIDATE_URL)
-    p.add_argument('--vanilla-url',default=DEFAULT_VANILLA_URL)
+    p.add_argument('--candidate-url',default=None)
+    p.add_argument('--vanilla-url',default=None)
     p.add_argument('--gradle',default='gradle')
     p.add_argument('--sdk',type=Path,default=Path(os.environ.get('ANDROID_HOME','C:/Android/sdk')))
     p.add_argument('--out',type=Path,required=True)
     p.add_argument('--previous-manifest',type=Path,action='append',default=[],help='Additional intact local candidate for this exact game baseline')
     p.add_argument('--build-dir',type=Path,help='Optional empty ASCII-only build directory (Windows AIDL limitation)')
     a=p.parse_args()
-    candidate_url=validate_https_url(a.candidate_url,'--candidate-url')
-    vanilla_url=validate_https_url(a.vanilla_url,'--vanilla-url')
     m=json.loads(a.manifest.read_text('utf8'))
+    candidate_url=resolve_https_url(a.candidate_url,m.get('runtimeVersion',''),'candidate.__data','--candidate-url')
+    vanilla_url=resolve_https_url(a.vanilla_url,m.get('runtimeVersion',''),'vanilla.__data','--vanilla-url')
     patch=Path(m['candidate'])
     assert m['package']=='com.feimo.astralparty' and m['appVersion']=='3.3.0'
     validate_baseline_manifest(m)
