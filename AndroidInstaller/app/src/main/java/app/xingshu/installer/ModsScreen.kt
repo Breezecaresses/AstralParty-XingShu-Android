@@ -92,45 +92,12 @@ internal fun ModsScreen(
             Spacer(modifier = Modifier.height(4.dp))
         }
 
-        // Authorization hint banner if disconnected
-        if (!privReady) {
-            item {
-                OutlinedCard(
-                    onClick = { controller.showConnectSheet = true },
-                    colors = CardDefaults.outlinedCardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                    ),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Icon(
-                            Icons.Rounded.Usb,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "连接 Root / 无线调试 / Shizuku 以写入游戏目录",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            )
-                            Text(
-                                text = "修改游戏数据目录与模组文件需要先建立本地授权连接；点击立即配置。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            )
-                        }
-                        TextButton(onClick = { controller.showConnectSheet = true }) {
-                            Text("配置")
-                        }
-                    }
-                }
-            }
+        // Progressive onboarding checklist card ("开始前还差几步")
+        item {
+            OnboardingChecklistCard(
+                controller = controller,
+                onOpenInstallCore = { controller.installOrRestoreCorePlugin(restore = false) },
+            )
         }
 
         // Pinned Core Plugin Card: 星枢官方插件 Mod

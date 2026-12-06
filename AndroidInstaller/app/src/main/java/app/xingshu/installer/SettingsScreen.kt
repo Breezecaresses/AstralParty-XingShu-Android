@@ -400,6 +400,29 @@ private fun SettingsUpdateAndDiagCard(controller: AppController) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FilledTonalButton(
+                    onClick = { controller.openOnboardingWizard(step = OnboardingGuideStep.WELCOME.index) },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("新手引导", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = {
+                        controller.openOnboardingWizard(
+                            step = OnboardingGuideStep.AUTHORIZE.index,
+                            authMethod = AuthGuideMethod.WIRELESS_ADB.id,
+                        )
+                    },
+                    modifier = Modifier.weight(1.3f),
+                ) {
+                    Text("无线调试分屏教程", maxLines = 1)
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilledTonalButton(
                     onClick = { controller.checkAssistantUpdate(silent = false) },
                     modifier = Modifier.weight(1f),
                 ) {

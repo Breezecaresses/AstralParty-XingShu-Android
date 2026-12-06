@@ -246,6 +246,9 @@ internal fun XingShuMobileApp(controller: AppController) {
                     }
                 }
             }
+            if (controller.showOnboardingWizard) {
+                OnboardingGuideOverlay(controller = controller)
+            }
         }
 
         // Authorization Sheet / Dialog: Root / Wireless Debugging / Shizuku
@@ -659,11 +662,44 @@ private fun WirelessAdbAuthCard(controller: AppController) {
                     controller.discoveredConnectPort >= 1024 ->
                         "已自动探测到无线调试端口：${controller.discoveredConnectPort}"
                     else ->
-                        "打开系统「开发者选项 → 无线调试」开关；首次配对请先点系统「使用配对码配对设备」。"
+                        "打开系统「开发者选项 → 无线调试」开关；首次配对建议使用分屏/小窗，避免切出配对码弹窗导致失效。"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary,
             )
+            if (controller.wirelessStatusMessage.isNotBlank()) {
+                Surface(
+                    color = if (controller.wirelessStatusError) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = controller.wirelessStatusMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (controller.wirelessStatusError) {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        },
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                }
+            }
+            OutlinedButton(
+                onClick = {
+                    controller.openOnboardingWizard(
+                        step = OnboardingGuideStep.AUTHORIZE.index,
+                        authMethod = AuthGuideMethod.WIRELESS_ADB.id,
+                    )
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("查看无线调试分屏配对图文教程")
+            }
             OutlinedTextField(
                 value = controller.connectionPortInput,
                 onValueChange = { controller.connectionPortInput = it.filter(Char::isDigit).take(5) },

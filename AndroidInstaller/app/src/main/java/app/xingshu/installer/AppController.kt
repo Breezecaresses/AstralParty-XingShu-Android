@@ -202,6 +202,13 @@ internal class AppController(private val activity: Activity) {
     var pairingPortInput by mutableStateOf("")
     var pairingCodeInput by mutableStateOf("")
     var showConnectSheet by mutableStateOf(false)
+    var wirelessStatusMessage by mutableStateOf("")
+    var wirelessStatusError by mutableStateOf(false)
+
+    // First-run onboarding wizard & split-screen guide state
+    var showOnboardingWizard by mutableStateOf(false)
+    var onboardingStep by mutableIntStateOf(0)
+    var onboardingAuthMethod by mutableStateOf(AuthGuideMethod.WIRELESS_ADB.id)
 
     private var connectMdns: AdbMdns? = null
     private var legacyConnectMdns: AdbMdns? = null
@@ -389,7 +396,28 @@ internal class AppController(private val activity: Activity) {
         refreshCacheBytes()
         scanOfflinePackages()
         refreshRootEnvironment()
-        if (prefs.getBoolean("preferRootMode", false) && (rootBinaryDetected || rootManagerPackage != null)) {
+        val preferRoot = prefs.getBoolean("preferRootMode", false)
+        val previouslyPaired = prefs.getBoolean("wirelessPaired", false) ||
+            !prefs.getString("connectionPort", "").isNullOrEmpty()
+        onboardingAuthMethod = OnboardingGuidePolicy.recommendedAuthMethod(
+            useRoot = useRoot,
+            rootConnected = rootConnected,
+            rootBinaryDetected = rootBinaryDetected,
+            rootManagerDetected = rootManagerPackage != null,
+            useShizuku = useShizuku,
+            shizukuReady = remoteBinder != null,
+        ).id
+        if (OnboardingGuidePolicy.shouldAutoShowOnFirstLaunch(
+                completed = prefs.getBoolean("onboardingCompleted", false),
+                privilegeReady = isPrivilegeReady(),
+                previouslyPaired = previouslyPaired,
+                preferRoot = preferRoot,
+            )
+        ) {
+            onboardingStep = OnboardingGuideStep.WELCOME.index
+            showOnboardingWizard = true
+        }
+        if (preferRoot && (rootBinaryDetected || rootManagerPackage != null)) {
             trySilentRootConnect()
         }
 
@@ -1007,15 +1035,23 @@ internal class AppController(private val activity: Activity) {
     fun pairAndConnectLocalAdb() {
         if (busy) return
         val pairPort = try { LocalPort.parse(pairingPortInput.trim()) } catch (e: Exception) {
-            toast(e.message ?: "配对端口无效")
+            val msg = e.message ?: "配对端口无效，请填写弹窗中 IP 冒号后面的 5 位数字。"
+            wirelessStatusError = true
+            wirelessStatusMessage = msg
+            toast(msg)
             return
         }
         val code = pairingCodeInput.trim()
         if (!code.matches(Regex("^\\d{6}$"))) {
-            toast("请输入系统弹窗中的 6 位数字配对码。")
+            val msg = "请输入系统弹窗中的 6 位数字配对码（请使用分屏/小窗避免弹窗切走失效）。"
+            wirelessStatusError = true
+            wirelessStatusMessage = msg
+            toast(msg)
             return
         }
         busy = true
+        wirelessStatusError = false
+        wirelessStatusMessage = "正在通过本机无线调试配对端口 $pairPort…"
         appendLog("正在通过本机无线调试配对端口 $pairPort…")
         worker.execute {
             try {
@@ -1054,18 +1090,25 @@ internal class AppController(private val activity: Activity) {
                         applyScannedPackages(scanJson)
                         applyListedMods(modJson)
                         showConnectSheet = false
+                        wirelessStatusError = false
+                        wirelessStatusMessage = "配对并连接无线调试成功（${adb.connectedHost()}:$connPort）。"
                         toast("配对并连接无线调试成功（${adb.connectedHost()}:$connPort）")
                     }
                 } else {
                     activity.runOnUiThread {
                         busy = false
+                        wirelessStatusError = false
+                        wirelessStatusMessage = "配对成功！请关闭系统配对弹窗，再切换到「已配对，直接连接」点「一键连接无线调试」。"
                         toast("配对成功！请关闭系统配对弹窗并点击「连接无线调试」。")
                     }
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
                     busy = false
-                    toast(e.message ?: "无线调试配对失败")
+                    val msg = e.message ?: "无线调试配对失败，请确认使用分屏/小窗且 6 位配对码未刷新。"
+                    wirelessStatusError = true
+                    wirelessStatusMessage = msg
+                    toast(msg)
                 }
             }
         }
@@ -1075,11 +1118,16 @@ internal class AppController(private val activity: Activity) {
         if (busy) return
         val manualPort = if (connectionPortInput.isNotBlank()) {
             try { LocalPort.parse(connectionPortInput.trim()) } catch (e: Exception) {
-                toast(e.message ?: "连接端口无效")
+                val msg = e.message ?: "连接端口无效"
+                wirelessStatusError = true
+                wirelessStatusMessage = msg
+                toast(msg)
                 return
             }
         } else null
         busy = true
+        wirelessStatusError = false
+        wirelessStatusMessage = "正在查找并连接本机无线调试…"
         appendLog("正在查找并连接本机无线调试…")
         worker.execute {
             try {
@@ -1120,15 +1168,46 @@ internal class AppController(private val activity: Activity) {
                     applyScannedPackages(scanJson)
                     applyListedMods(modJson)
                     showConnectSheet = false
+                    wirelessStatusError = false
+                    wirelessStatusMessage = "无线调试已连接（${adb.connectedHost()}:$targetPort）。"
                     toast("无线调试已连接（${adb.connectedHost()}:$targetPort）")
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
                     busy = false
                     adbConnected = false
-                    toast(e.message ?: "无线调试连接失败")
+                    val msg = e.message ?: "无线调试连接失败"
+                    wirelessStatusError = true
+                    wirelessStatusMessage = msg
+                    toast(msg)
                 }
             }
+        }
+    }
+
+    fun openOnboardingWizard(step: Int = OnboardingGuideStep.WELCOME.index, authMethod: String? = null) {
+        showConnectSheet = false
+        onboardingStep = OnboardingGuideStep.fromIndex(step).index
+        if (!authMethod.isNullOrBlank()) {
+            onboardingAuthMethod = AuthGuideMethod.fromId(authMethod).id
+        }
+        showOnboardingWizard = true
+    }
+
+    fun completeOnboardingWizard() {
+        prefs.edit().putBoolean("onboardingCompleted", true).apply()
+        showOnboardingWizard = false
+    }
+
+    fun deferOnboardingWizard() {
+        showOnboardingWizard = false
+    }
+
+    fun openSystemSettings() {
+        try {
+            activity.startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))
+        } catch (_: Exception) {
+            try { activity.startActivity(Intent(Settings.ACTION_SETTINGS)) } catch (_: Exception) {}
         }
     }
 

@@ -93,12 +93,20 @@ internal fun LoaderScreen(
                     modifier = Modifier.weight(0.95f),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    OnboardingChecklistCard(
+                        controller = controller,
+                        onOpenInstallCore = onOpenMods,
+                    )
                     LoaderRuntimeEnvCard(controller, privReady, coreState, enabledModulesCount, onOpenMods)
                     LoaderRuntimeLogCard(controller)
                 }
             }
         } else {
             LoaderHeroCard(controller, selected, onOpenMods)
+            OnboardingChecklistCard(
+                controller = controller,
+                onOpenInstallCore = onOpenMods,
+            )
             LoaderRuntimeEnvCard(controller, privReady, coreState, enabledModulesCount, onOpenMods)
             LoaderCustomizeShortcutCard(onOpenCustomize)
             LoaderRuntimeLogCard(controller)
