@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Shield
@@ -618,6 +619,7 @@ private fun OfficialModuleCard(
         ),
         shape = RoundedCornerShape(16.dp),
     ) {
+        val isNativeAntiCensor = mod.id == OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -636,7 +638,7 @@ private fun OfficialModuleCard(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Icon(
-                        Icons.Rounded.Extension,
+                        if (isNativeAntiCensor) Icons.Rounded.Image else Icons.Rounded.Extension,
                         contentDescription = null,
                         tint = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp),
@@ -655,13 +657,21 @@ private fun OfficialModuleCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        color = if (isNativeAntiCensor) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
                         shape = RoundedCornerShape(999.dp),
                     ) {
                         Text(
-                            text = mod.group,
+                            text = if (isNativeAntiCensor) "免框架" else mod.group,
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (isNativeAntiCensor) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         )
                     }
@@ -676,7 +686,7 @@ private fun OfficialModuleCard(
             }
             Switch(
                 checked = checked,
-                enabled = !controller.busy && !controller.batchModsBusy,
+                enabled = !controller.busy && !controller.batchModsBusy && (!isNativeAntiCensor || !controller.nativeAntiCensorBusy),
                 onCheckedChange = { enable -> controller.toggleOfficialModule(mod.id, enable) },
             )
         }

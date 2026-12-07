@@ -773,13 +773,22 @@ final class InstallerEngine {
 
             File disabledDir = new File(filesRoot, ".xingshu-mods/disabled-modules");
             Map<String, String> officialModules = scanOfficialModulesStatus(pluginsDir, disabledDir);
+            File apcFile = new File(filesRoot, "Temp/bootstrap.apc");
+            boolean apcEnabled = NativeAntiCensorCodec.readEnabled(apcFile);
+            int fuiState = NativeSettingFuiPatcher.inspectInFilesRoot(filesRoot);
+            boolean nativeAntiCensor = apcEnabled && (fuiState == NativeSettingFuiPatcher.STATE_NONE || fuiState == NativeSettingFuiPatcher.STATE_VISIBLE);
+            if (nativeAntiCensor) {
+                officialModules.put(NATIVE_ANTI_CENSOR_ID, "enabled");
+            }
 
             int totalPng = countPngFiles(modImgDir);
-            int activeModules = countModuleFiles(pluginsDir);
+            int activeModules = countModuleFiles(pluginsDir) + (nativeAntiCensor ? 1 : 0);
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("ok", Boolean.TRUE);
             out.put("mods", mods);
             out.put("officialModules", officialModules);
+            out.put("nativeAntiCensor", nativeAntiCensor);
+            out.put("nativeAntiCensorFileExists", apcFile.isFile());
             out.put("totalPngCount", totalPng);
             out.put("activeModuleCount", activeModules);
             out.put("modImgDir", modImgDir.getAbsolutePath());
@@ -887,6 +896,8 @@ final class InstallerEngine {
         return Collections.emptyList();
     }
 
+    static final String NATIVE_ANTI_CENSOR_ID = "original-artwork";
+
     String setOfficialModules(String packageName, String moduleIdsCsv, boolean enable, boolean remove) {
         try {
             String pkg = GamePackageCatalog.requireValidPackageName(packageName);
@@ -898,12 +909,78 @@ final class InstallerEngine {
             try (RandomAccessFile lockFile = new RandomAccessFile(new File(backups, "install.lock"), "rw");
                  FileLock ignored = lockFile.getChannel().lock()) {
                 if (running(pkg)) {
-                    throw new IOException("游戏仍在运行，请先退出游戏再调整官方模组。");
+                    throw new IOException("游戏仍在运行，请先退出游戏再调整模组设置。");
                 }
                 File filesRoot = GamePackageCatalog.filesRoot(pkg);
                 File pluginsDir = new File(filesRoot, "xingshu/plugins");
                 File disabledDir = new File(filesRoot, ".xingshu-mods/disabled-modules");
-                return applyOfficialModulesToDirs(pluginsDir, disabledDir, moduleIdsCsv, enable, remove);
+                File apcFile = new File(filesRoot, "Temp/bootstrap.apc");
+
+                String trimmedCsv = moduleIdsCsv.trim().toLowerCase(Locale.ROOT);
+                boolean wipeAll = remove && ("all".equals(trimmedCsv) || "*".equals(trimmedCsv));
+                boolean purgeLegacyOnly = remove && "legacy".equals(trimmedCsv);
+
+                boolean touchNative = false;
+                StringBuilder pluginCsv = new StringBuilder();
+                if (wipeAll) {
+                    touchNative = true;
+                    pluginCsv.append(trimmedCsv);
+                } else if (purgeLegacyOnly) {
+                    pluginCsv.append(trimmedCsv);
+                } else {
+                    for (String raw : moduleIdsCsv.split(",")) {
+                        String clean = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
+                        if (clean.isEmpty()) continue;
+                        if (NATIVE_ANTI_CENSOR_ID.equals(clean)) {
+                            touchNative = true;
+                        } else {
+                            if (pluginCsv.length() > 0) pluginCsv.append(',');
+                            pluginCsv.append(clean);
+                        }
+                    }
+                }
+
+                Map<String, Object> resultMap;
+                if (pluginCsv.length() > 0) {
+                    String pluginResp = applyOfficialModulesToDirs(pluginsDir, disabledDir, pluginCsv.toString(), enable, remove);
+                    resultMap = MiniJson.parseObject(pluginResp);
+                } else {
+                    resultMap = new LinkedHashMap<>();
+                    resultMap.put("ok", Boolean.TRUE);
+                    resultMap.put("officialModules", scanOfficialModulesStatus(pluginsDir, disabledDir));
+                    resultMap.put("activeModuleCount", countModuleFiles(pluginsDir));
+                }
+
+                boolean actualNativeEnabled;
+                if (touchNative) {
+                    boolean nextNative = enable && !remove;
+                    if (!nextNative && wipeAll && !apcFile.isFile()) {
+                        actualNativeEnabled = false;
+                    } else {
+                        actualNativeEnabled = NativeAntiCensorCodec.applyToFile(apcFile, nextNative);
+                    }
+                    NativeSettingFuiPatcher.syncInFilesRoot(filesRoot, backups, nextNative);
+                } else {
+                    boolean apcOn = NativeAntiCensorCodec.readEnabled(apcFile);
+                    int fuiState = NativeSettingFuiPatcher.inspectInFilesRoot(filesRoot);
+                    actualNativeEnabled = apcOn && (fuiState == NativeSettingFuiPatcher.STATE_NONE || fuiState == NativeSettingFuiPatcher.STATE_VISIBLE);
+                }
+
+                @SuppressWarnings("unchecked")
+                Map<String, Object> modsMap = resultMap.get("officialModules") instanceof Map<?, ?>
+                    ? new LinkedHashMap<>((Map<String, Object>) resultMap.get("officialModules"))
+                    : new LinkedHashMap<String, Object>(scanOfficialModulesStatus(pluginsDir, disabledDir));
+                if (actualNativeEnabled) {
+                    modsMap.put(NATIVE_ANTI_CENSOR_ID, "enabled");
+                } else {
+                    modsMap.remove(NATIVE_ANTI_CENSOR_ID);
+                }
+                resultMap.put("officialModules", modsMap);
+                resultMap.put("nativeAntiCensor", actualNativeEnabled);
+                resultMap.put("nativeAntiCensorFileExists", apcFile.isFile());
+                long baseActive = MiniJson.longField(resultMap, "activeModuleCount", countModuleFiles(pluginsDir));
+                resultMap.put("activeModuleCount", baseActive + (actualNativeEnabled ? 1L : 0L));
+                return MiniJson.stringify(resultMap);
             }
         } catch (Exception e) {
             return MiniJson.stringify(Collections.singletonMap("error", friendly(e)));

@@ -14,6 +14,15 @@ object OfficialModulesCatalog {
         val group: String,
     )
 
+    const val NATIVE_ANTI_CENSOR_ID = "original-artwork"
+
+    val NATIVE_ANTI_CENSOR_MODULE = OfficialModule(
+        id = NATIVE_ANTI_CENSOR_ID,
+        name = "原版立绘反和谐",
+        description = "不依赖星枢核心框架，直写游戏原生配置（Temp/bootstrap.apc）并解锁设置内官方「直播模式」开关；点开后纯净启动即自动反和谐且局内随时切换",
+        group = "操作与画面",
+    )
+
     val ALL: List<OfficialModule> = listOf(
         OfficialModule("hand-monitor", "手牌监视", "局内实时查看合作局队友手牌与剩余费用，支持头像旁轻叠展开或独立悬浮窗停靠", "对局信息"),
         OfficialModule("battle-stats", "对局统计", "局内实时统计伤害、星币、购牌与筹码抉择记录，支持简明与详尽双视图切换", "对局信息"),
@@ -34,6 +43,7 @@ object OfficialModulesCatalog {
         OfficialModule("credit-guard", "信誉分与车队", "房间与局内实时显示星枢社区信誉分与拔线率，支持点赞、拉黑、高信誉密码开房与自动跟房", "对局信息"),
         OfficialModule("lazy-helper", "懒人助手", "大厅空闲时按账号独立开关自动买每日免费/星币商品，并领取日常周常、通行证、邮件与非自选随机箱", "快捷与娱乐"),
         OfficialModule("hand-organizer", "手牌整理", "原生手牌筛选（全部/效果/战斗/可出）、6 维防误合合并与数量角标（×N）、视觉分类/费用排序与双皮肤悬浮栏（灵感致谢原作者 一路走来 / Glyceryl6）", "操作与画面"),
+        NATIVE_ANTI_CENSOR_MODULE,
     )
 
     val GROUPS: List<String> = listOf("全部", "对局信息", "战术推演", "操作与画面", "快捷与娱乐")
@@ -106,6 +116,9 @@ object OfficialModulesCatalog {
                     group = inferGroup(slug, ws.categoryLabel),
                 )
             )
+        }
+        if (seen.add(NATIVE_ANTI_CENSOR_ID)) {
+            result.add(NATIVE_ANTI_CENSOR_MODULE)
         }
         return result
     }

@@ -218,6 +218,8 @@ internal class AppController(private val activity: Activity) {
     var busy by mutableStateOf(false)
     var modTaskBusy by mutableStateOf(false)
     var batchModsBusy by mutableStateOf(false)
+    var nativeAntiCensorEnabled by mutableStateOf(false)
+    var nativeAntiCensorBusy by mutableStateOf(false)
     var statusText by mutableStateOf("就绪：可直接启动官方原版游戏；连接授权后可按需安装官方插件或功能模组。")
     var lastResultText by mutableStateOf("")
     var logExpanded by mutableStateOf(false)
@@ -1452,7 +1454,62 @@ internal class AppController(private val activity: Activity) {
         }
     }
 
+    fun toggleNativeAntiCensor(enable: Boolean) {
+        if (busy || batchModsBusy || nativeAntiCensorBusy) return
+        if (!isPrivilegeReady()) {
+            showConnectSheet = true
+            toast("请先连接 Root、无线调试或 Shizuku，即可免框架开启「原版立绘反和谐」。")
+            return
+        }
+        val pkg = selectedPackageName
+        nativeAntiCensorBusy = true
+        worker.execute {
+            try {
+                val respJson = withPrivilegeBlocking(
+                    { it.setOfficialModules(pkg, InstallerEngine.NATIVE_ANTI_CENSOR_ID, enable, false) },
+                    { it.setOfficialModules(pkg, InstallerEngine.NATIVE_ANTI_CENSOR_ID, enable, false) },
+                    { it.setOfficialModules(pkg, InstallerEngine.NATIVE_ANTI_CENSOR_ID, enable, false) },
+                )
+                val parsed = MiniJson.parseObject(respJson)
+                activity.runOnUiThread {
+                    nativeAntiCensorBusy = false
+                    if (disposed) return@runOnUiThread
+                    if (parsed["ok"] == true) {
+                        nativeAntiCensorEnabled = parsed["nativeAntiCensor"] == true
+                        if (parsed["officialModules"] is Map<*, *>) {
+                            applyOfficialModulesMap(parsed["officialModules"])
+                        } else if (nativeAntiCensorEnabled) {
+                            officialModuleStates[OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID] = "enabled"
+                            activeModuleCount = officialModules.count { officialModuleStates[it.id] == "enabled" }
+                        } else {
+                            officialModuleStates.remove(OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID)
+                            activeModuleCount = officialModules.count { officialModuleStates[it.id] == "enabled" }
+                        }
+                        toast(
+                            if (nativeAntiCensorEnabled) {
+                                "已开启「原版立绘反和谐」并解锁设置内「直播模式」开关（免框架），重进游戏即生效"
+                            } else {
+                                "已关闭「原版立绘反和谐」，已无损还原原生配置与设置界面"
+                            },
+                        )
+                    } else {
+                        toast(MiniJson.stringField(parsed, "error").ifEmpty { "切换原版立绘反和谐失败" })
+                    }
+                }
+            } catch (e: Exception) {
+                activity.runOnUiThread {
+                    nativeAntiCensorBusy = false
+                    toast("切换失败：${e.message}")
+                }
+            }
+        }
+    }
+
     fun toggleOfficialModule(id: String, enable: Boolean) {
+        if (id == OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID) {
+            toggleNativeAntiCensor(enable)
+            return
+        }
         if (!OfficialModulesCatalog.isSafeId(id) || busy || batchModsBusy) return
         if (!isPrivilegeReady()) {
             showConnectSheet = true
@@ -3774,6 +3831,9 @@ internal class AppController(private val activity: Activity) {
             val root = MiniJson.parseObject(listJson)
             if (root["ok"] != true) return
             applyOfficialModulesMap(root["officialModules"])
+            if (root.containsKey("nativeAntiCensor")) {
+                nativeAntiCensorEnabled = root["nativeAntiCensor"] == true
+            }
             activeModuleCount = MiniJson.longField(root, "activeModuleCount", 0L).toInt()
             totalModPngCount = MiniJson.longField(root, "totalPngCount", 0L).toInt()
 
@@ -3824,6 +3884,7 @@ internal class AppController(private val activity: Activity) {
             }
         }
         legacyModuleIds.addAll(legacySeen.sorted())
+        nativeAntiCensorEnabled = officialModuleStates[OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID] == "enabled"
         activeModuleCount = officialModules.count { officialModuleStates[it.id] == "enabled" }
     }
 }

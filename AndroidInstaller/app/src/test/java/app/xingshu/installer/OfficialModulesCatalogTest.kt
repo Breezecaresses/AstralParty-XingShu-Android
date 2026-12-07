@@ -8,7 +8,7 @@ import org.junit.Test
 class OfficialModulesCatalogTest {
     @Test
     fun allOfficialModulesMatchExpectedIdsAndSafeFormat() {
-        assertEquals(19, OfficialModulesCatalog.ALL.size)
+        assertEquals(20, OfficialModulesCatalog.ALL.size)
         val expected = listOf(
             "hand-monitor",
             "battle-stats",
@@ -29,9 +29,10 @@ class OfficialModulesCatalogTest {
             "credit-guard",
             "lazy-helper",
             "hand-organizer",
+            "original-artwork",
         )
         assertEquals(expected, OfficialModulesCatalog.ALL.map { it.id })
-        assertEquals(19, OfficialModulesCatalog.ALL.map { it.id }.distinct().size)
+        assertEquals(20, OfficialModulesCatalog.ALL.map { it.id }.distinct().size)
         OfficialModulesCatalog.ALL.forEach { mod ->
             assertTrue("Unsafe id: ${mod.id}", OfficialModulesCatalog.isSafeId(mod.id))
             assertTrue(mod.name.isNotBlank())
@@ -70,17 +71,18 @@ class OfficialModulesCatalogTest {
         )
 
         val resolved = OfficialModulesCatalog.resolveActiveModules(remote, listOf(wsExtra))
-        assertEquals(listOf("hand-monitor", "future-mod", "extra-tool"), resolved.map { it.id })
+        assertEquals(listOf("hand-monitor", "future-mod", "extra-tool", "original-artwork"), resolved.map { it.id })
         assertEquals("实验功能", resolved[1].group)
         assertEquals("扩展功能", resolved[2].group)
-        assertEquals(listOf("全部", "对局信息", "实验功能", "扩展功能"), OfficialModulesCatalog.groupsFor(resolved))
-        assertEquals("hand-monitor,future-mod,extra-tool", OfficialModulesCatalog.idsCsv(resolved))
+        assertEquals("操作与画面", resolved[3].group)
+        assertEquals(listOf("全部", "对局信息", "实验功能", "扩展功能", "操作与画面"), OfficialModulesCatalog.groupsFor(resolved))
+        assertEquals("hand-monitor,future-mod,extra-tool,original-artwork", OfficialModulesCatalog.idsCsv(resolved))
     }
 
     @Test
     fun csvSerializerDeduplicatesAndRejectsTraversal() {
         val fullCsv = OfficialModulesCatalog.allIdsCsv()
-        assertEquals(19, fullCsv.split(",").size)
+        assertEquals(20, fullCsv.split(",").size)
         assertEquals(
             "hand-monitor,game-speed",
             OfficialModulesCatalog.toSafeCsv(listOf(" hand-monitor ", "../evil", "HAND-MONITOR", "game-speed")),
