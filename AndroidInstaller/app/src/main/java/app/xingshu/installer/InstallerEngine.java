@@ -112,6 +112,9 @@ final class InstallerEngine {
                                     installState = "upgrade";
                                     installedRuntimeVersion = spec.resolveInstalledVersion(hash);
                                     installedSha256 = hash;
+                                } else if (companions.isEmpty() && isSpeedMicroBundle(pkg, resolvedRel, target, hash)) {
+                                    installState = "speed_micro";
+                                    installedSha256 = hash;
                                 } else if (CacheConflict.replaceableTarget(target, catalog, spec.catalogSha256, resolvedRel, spec.bundleRelativePath)) {
                                     installState = "conflict";
                                 } else {
@@ -161,7 +164,9 @@ final class InstallerEngine {
             probe(target);
 
             List<File> companions = CacheConflict.findCompanions(filesRoot, target);
-            boolean targetConflict = !spec.isKnownHash(hash);
+            boolean speedMicroActive = !spec.isKnownHash(hash) && companions.isEmpty()
+                && isSpeedMicroBundle(pkg, resolvedRel, target, hash);
+            boolean targetConflict = !spec.isKnownHash(hash) && !speedMicroActive;
             String state;
             if (targetConflict || !companions.isEmpty()) {
                 boolean replaceable = CacheConflict.replaceableTarget(
@@ -187,6 +192,8 @@ final class InstallerEngine {
                     detail.append("\n清理并替换后原插件将停止生效，其他目录的 MOD 不会移动。");
                     state = detail.toString();
                 }
+            } else if (speedMicroActive) {
+                state = "独立极速引擎（免星枢框架纯加速；安装完整星枢或还原原版时会自动替换清理）";
             } else {
                 state = hash.equals(spec.patchSha256) ? "本版星枢"
                     : hash.equals(spec.vanillaSha256) ? "官方原版"
@@ -237,7 +244,9 @@ final class InstallerEngine {
                 throw new IOException("冲突文件在确认后发生变化，请重新检查，未修改游戏");
             }
             List<File> companions = restore ? Collections.emptyList() : CacheConflict.findCompanions(filesRoot, target);
-            boolean conflict = !spec.isKnownHash(before) || !companions.isEmpty();
+            boolean speedMicroActive = !spec.isKnownHash(before) && companions.isEmpty()
+                && isSpeedMicroBundle(pkg, resolvedRel, target, before);
+            boolean conflict = (!spec.isKnownHash(before) && !speedMicroActive) || !companions.isEmpty();
             boolean replaceable = CacheConflict.replaceableTarget(
                 target, catalog, spec.catalogSha256, resolvedRel, spec.bundleRelativePath);
             if (conflict && (restore || conflictHash == null || !replaceable)) {
@@ -247,6 +256,12 @@ final class InstallerEngine {
             if (!backups.isDirectory() && !backups.mkdirs()) throw new IOException("无法创建备份目录");
 
             File backup = new File(backups, "official.__data");
+            if (speedMicroActive && (!backup.isFile() || !hash(backup).equals(spec.vanillaSha256))) {
+                File speedVanilla = findSpeedMicroVanillaBackup(pkg, resolvedRel);
+                if (speedVanilla != null && speedVanilla.isFile() && hash(speedVanilla).equals(spec.vanillaSha256)) {
+                    copy(speedVanilla, backup);
+                }
+            }
             if (restore) {
                 original = new File(backups, "vanilla.staging");
                 if (vanilla != null) {
@@ -296,6 +311,9 @@ final class InstallerEngine {
                     throw new IOException("写入失败，已恢复安装前缓存：" + writeError.getMessage());
                 }
             }
+            if (speedMicroActive) {
+                cleanupSpeedMicroFiles(filesRoot);
+            }
             return (restore ? "已还原官方原版" : "已安装 / 更新星枢 " + spec.runtimeVersion)
                 + "（" + meta.label + "），SHA256 校验通过。\n"
                 + (conflict ? "同位置冲突插件及关联文件（共 " + companions.size() + " 个附加项）已备份删除并替换；其他模组未移动。\n" : "")
@@ -305,6 +323,115 @@ final class InstallerEngine {
         } finally {
             if (staged != null) staged.delete();
             if (original != null) original.delete();
+        }
+    }
+
+    static final long MIN_MANUAL_CORE_BYTES = 512L * 1024L;
+    static final long MAX_MANUAL_CORE_BYTES = 64L * 1024L * 1024L;
+
+    static void validateManualUnityFsHeader(File file) throws IOException {
+        long len = file.length();
+        if (len < MIN_MANUAL_CORE_BYTES || len > MAX_MANUAL_CORE_BYTES) {
+            throw new IOException("手动替换文件体积异常（需在 512 KB ~ 64 MB 之间），已停止替换。");
+        }
+        byte[] head = new byte[8];
+        try (FileInputStream in = new FileInputStream(file)) {
+            int offset = 0;
+            while (offset < head.length) {
+                int n = in.read(head, offset, head.length - offset);
+                if (n < 0) break;
+                offset += n;
+            }
+            if (offset < 8 || head[0] != 'U' || head[1] != 'n' || head[2] != 'i' || head[3] != 't'
+                    || head[4] != 'y' || head[5] != 'F' || head[6] != 'S' || head[7] != 0) {
+                throw new IOException("所选文件不是有效的 UnityFS (__data) 核心容器，已拒绝写入。");
+            }
+        }
+    }
+
+    synchronized String applyManualBundle(String packageName, InputStream bundleStream) {
+        try {
+            final CoreRuntimeSpec spec = this.activeSpec;
+            String pkg = GamePackageCatalog.requireValidPackageName(packageName);
+            File backups = GamePackageCatalog.backupRoot(pkg, spec.vanillaSha256);
+            if (!backups.isDirectory() && !backups.mkdirs()) throw new IOException("无法访问备份目录");
+            try (RandomAccessFile lockFile = new RandomAccessFile(new File(backups, "install.lock"), "rw");
+                 FileLock ignored = lockFile.getChannel().lock()) {
+                return applyManualBundleLocked(pkg, backups, spec, bundleStream);
+            }
+        } catch (Exception e) {
+            return "未完成：" + friendly(e);
+        }
+    }
+
+    private String applyManualBundleLocked(String pkg, File backups, CoreRuntimeSpec spec, InputStream bundleStream) {
+        File staged = null;
+        File snapshot = null;
+        try {
+            if (bundleStream == null) throw new IOException("缺少手动替换的核心插件文件");
+            GamePackageCatalog.ChannelMeta meta = GamePackageCatalog.classifyPackage(pkg);
+            File filesRoot = GamePackageCatalog.filesRoot(pkg);
+            File catalog = new File(filesRoot, spec.catalogRelativePath);
+            if (!filesRoot.isDirectory()) throw new IOException("未找到该渠道游戏数据目录，请先启动一次游戏。");
+            if (running(pkg)) throw new IOException("游戏仍在运行，请正常退出后重试，不会中断对局");
+
+            String resolvedRel = AddressablesCatalog.resolveManagedRuntimeRelativePath(filesRoot, catalog, spec.bundleRelativePath);
+            File target = new File(filesRoot, resolvedRel);
+            if (!target.isFile()) {
+                throw new IOException("未找到游戏当前核心资源缓存（" + resolvedRel + "），请先启动游戏进入标题页后再试。");
+            }
+            probe(target);
+            if (!backups.isDirectory() && !backups.mkdirs()) throw new IOException("无法创建备份目录");
+
+            staged = new File(backups, "manual.staging");
+            long written = 0L;
+            try (FileOutputStream out = new FileOutputStream(staged)) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = bundleStream.read(buf)) != -1) {
+                    written += n;
+                    if (written > MAX_MANUAL_CORE_BYTES) {
+                        throw new IOException("手动替换文件超过 64 MB 限制，已停止替换。");
+                    }
+                    out.write(buf, 0, n);
+                }
+                out.getFD().sync();
+            }
+            validateManualUnityFsHeader(staged);
+            String expectedSha = hash(staged);
+
+            String before = hash(target);
+            File backup = new File(backups, "official.__data");
+            if (before.equals(spec.vanillaSha256) && (!backup.isFile() || !hash(backup).equals(spec.vanillaSha256))) {
+                copy(target, backup);
+            }
+            snapshot = CacheConflict.archive(target, backups, before);
+            if (!hash(snapshot).equals(before)) throw new IOException("备份期间缓存发生变化，未替换");
+            if (running(pkg) || !hash(target).equals(before)) throw new IOException("游戏已启动或缓存已变化，请退出后重试");
+
+            try {
+                // Overwrite existing inode in-place to preserve game UID ownership and SELinux context.
+                copy(staged, target);
+                if (!hash(target).equals(expectedSha)) {
+                    throw new IOException("写入后 SHA256 校验失败");
+                }
+            } catch (Exception writeError) {
+                copy(snapshot, target);
+                if (!hash(target).equals(before)) {
+                    throw new IOException("写入和自动恢复均未通过校验，请保留备份并使用官方资源修复");
+                }
+                throw new IOException("写入失败，已恢复替换前文件：" + writeError.getMessage());
+            }
+            cleanupSpeedMicroFiles(filesRoot);
+            return "已手动替换核心插件文件（" + meta.label + "），SHA256 校验通过。\n"
+                + "目标位置：" + resolvedRel + "\n"
+                + "新文件 SHA256：" + expectedSha.substring(0, 16) + "…（" + written + " B）\n"
+                + "替换前备份：" + snapshot.getParent() + "\n"
+                + "如需恢复，随时可点击「还原原版」。";
+        } catch (Exception e) {
+            return "未完成：" + friendly(e);
+        } finally {
+            if (staged != null) staged.delete();
         }
     }
 
@@ -1830,6 +1957,500 @@ final class InstallerEngine {
         int dot = fileName.lastIndexOf('.');
         if (dot < 0) return false;
         return allowed.contains(fileName.substring(dot).toLowerCase(Locale.ROOT));
+    }
+
+    // ---- Standalone Cross-Version Pure Speed Micro-Engine ----
+
+    private static File speedMicroBackupDir(File speedRoot, String bundleRelativePath) {
+        String norm = bundleRelativePath == null ? "" : bundleRelativePath.replace('\\', '/');
+        String key = NativeSpeedMicroBundlePatcher.sha256Hex(norm.getBytes(StandardCharsets.UTF_8)).substring(0, 16);
+        return new File(speedRoot, key);
+    }
+
+    private static File findSpeedMicroVanillaBackup(String pkg, String bundleRelativePath) {
+        try {
+            File speedRoot = GamePackageCatalog.speedMicroRoot(pkg);
+            File dir = speedMicroBackupDir(speedRoot, bundleRelativePath);
+            File metaFile = new File(dir, "meta.json");
+            File vanillaFile = new File(dir, "vanilla.__data");
+            if (!metaFile.isFile() || !vanillaFile.isFile()) return null;
+            Map<String, Object> meta = MiniJson.parseObject(readUtf8File(metaFile, 64 * 1024));
+            String expectedSha = MiniJson.stringField(meta, "vanillaSha256");
+            if (expectedSha.length() == 64 && hash(vanillaFile).equals(expectedSha)) {
+                return vanillaFile;
+            }
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    private boolean isSpeedMicroBundle(String pkg, String bundleRelativePath, File target, String knownTargetSha) {
+        if (target == null || !target.isFile()) return false;
+        try {
+            File speedRoot = GamePackageCatalog.speedMicroRoot(pkg);
+            File dir = speedMicroBackupDir(speedRoot, bundleRelativePath);
+            File metaFile = new File(dir, "meta.json");
+            if (metaFile.isFile()) {
+                Map<String, Object> meta = MiniJson.parseObject(readUtf8File(metaFile, 64 * 1024));
+                String patchedSha = MiniJson.stringField(meta, "patchedSha256");
+                if (patchedSha.length() == 64 && patchedSha.equals(knownTargetSha)) {
+                    return true;
+                }
+            }
+        } catch (Exception ignored) { }
+        try {
+            return NativeSpeedMicroBundlePatcher.inspectBundleFile(target) == NativeSpeedMicroBundlePatcher.BUNDLE_SPEED_MICRO;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private int detectSpeedBundleStateFast(String pkg, NativeSpeedMicroBundlePatcher.BundleLocation loc, String targetSha) {
+        if (loc == null || loc.bundleFile == null || !loc.bundleFile.isFile()) {
+            return NativeSpeedMicroBundlePatcher.BUNDLE_MISSING;
+        }
+        final CoreRuntimeSpec spec = this.activeSpec;
+        if (targetSha != null && targetSha.length() == 64) {
+            if (targetSha.equals(spec.patchSha256)) {
+                return NativeSpeedMicroBundlePatcher.BUNDLE_FULL_XINGSHU;
+            }
+            if (targetSha.equals(spec.vanillaSha256)) {
+                return NativeSpeedMicroBundlePatcher.BUNDLE_VANILLA;
+            }
+            try {
+                File speedRoot = GamePackageCatalog.speedMicroRoot(pkg);
+                File metaFile = new File(speedMicroBackupDir(speedRoot, loc.bundleRelativePath), "meta.json");
+                if (metaFile.isFile()) {
+                    Map<String, Object> meta = MiniJson.parseObject(readUtf8File(metaFile, 64 * 1024));
+                    if (targetSha.equals(MiniJson.stringField(meta, "patchedSha256"))) {
+                        return NativeSpeedMicroBundlePatcher.BUNDLE_SPEED_MICRO;
+                    }
+                    if (targetSha.equals(MiniJson.stringField(meta, "vanillaSha256"))) {
+                        return NativeSpeedMicroBundlePatcher.BUNDLE_VANILLA;
+                    }
+                }
+            } catch (Exception ignored) { }
+        }
+        return NativeSpeedMicroBundlePatcher.inspectBundleFile(loc.bundleFile);
+    }
+
+    private static String bundleStateName(int state) {
+        switch (state) {
+            case NativeSpeedMicroBundlePatcher.BUNDLE_VANILLA:
+                return "vanilla";
+            case NativeSpeedMicroBundlePatcher.BUNDLE_SPEED_MICRO:
+                return "speed_micro";
+            case NativeSpeedMicroBundlePatcher.BUNDLE_FULL_XINGSHU:
+                return "full_xingshu";
+            default:
+                return "missing";
+        }
+    }
+
+    private static void ensureWorldReadableDir(File dir) {
+        if (dir == null) return;
+        try {
+            dir.setReadable(true, false);
+            dir.setWritable(true, false);
+            dir.setExecutable(true, false);
+        } catch (Exception ignored) { }
+    }
+
+    private static void ensureWorldReadableFile(File file) {
+        if (file == null) return;
+        try {
+            file.setReadable(true, false);
+        } catch (Exception ignored) { }
+    }
+
+    private static void cleanupSpeedMicroFiles(File filesRoot) {
+        if (filesRoot == null) return;
+        try { new File(filesRoot, NativeSpeedMicroBundlePatcher.SPEED_DLL_REL).delete(); } catch (Exception ignored) { }
+        try { new File(filesRoot, NativeSpeedMicroBundlePatcher.SPEED_CONFIG_REL).delete(); } catch (Exception ignored) { }
+        try { new File(filesRoot, NativeSpeedMicroBundlePatcher.SPEED_STATUS_REL).delete(); } catch (Exception ignored) { }
+    }
+
+    private String readInstalledGameVersionBestEffort(String pkg) {
+        try {
+            String dump = command("/system/bin/dumpsys", "package", pkg);
+            return GamePackageCatalog.extractVersionName(dump);
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private Map<String, Object> buildSpeedEngineStatusMap(
+            String pkg,
+            File filesRoot,
+            File speedRoot,
+            NativeSpeedMicroBundlePatcher.BundleLocation loc,
+            int bundleState,
+            boolean isRunning
+    ) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", Boolean.TRUE);
+        out.put("packageName", pkg);
+        out.put("gameVersion", readInstalledGameVersionBestEffort(pkg));
+        out.put("gameRunning", isRunning);
+        out.put("bundleState", bundleStateName(bundleState));
+        out.put("catalogVersion", loc == null ? "" : loc.catalogVersion);
+        out.put("bundleRelativePath", loc == null ? "" : loc.bundleRelativePath);
+
+        boolean hasBackup = false;
+        if (loc != null) {
+            File backupDir = speedMicroBackupDir(speedRoot, loc.bundleRelativePath);
+            File metaFile = new File(backupDir, "meta.json");
+            File vanillaFile = new File(backupDir, "vanilla.__data");
+            hasBackup = metaFile.isFile() && vanillaFile.isFile();
+            if (!hasBackup) {
+                try {
+                    final CoreRuntimeSpec spec = this.activeSpec;
+                    if (spec.bundleRelativePath.equals(loc.bundleRelativePath)) {
+                        File legacyBackup = new File(GamePackageCatalog.backupRoot(pkg, spec.vanillaSha256), "official.__data");
+                        hasBackup = legacyBackup.isFile();
+                    }
+                } catch (Exception ignored) { }
+            }
+        }
+        out.put("hasBackup", hasBackup);
+
+        File dllFile = new File(filesRoot, NativeSpeedMicroBundlePatcher.SPEED_DLL_REL);
+        boolean dllValid = false;
+        if (dllFile.isFile()) {
+            try {
+                dllValid = hash(dllFile).equals(PayloadSpec.SPEED_MICRO_SHA256);
+            } catch (Exception ignored) { }
+        }
+        out.put("microDllInstalled", dllValid);
+
+        boolean cfgEnabled = false;
+        double cfgScale = 3.0;
+        boolean cfgProtect = true;
+        long cfgUpdatedAt = 0L;
+        File cfgFile = new File(filesRoot, NativeSpeedMicroBundlePatcher.SPEED_CONFIG_REL);
+        if (cfgFile.isFile()) {
+            try {
+                Map<String, Object> cfg = MiniJson.parseObject(readUtf8File(cfgFile, 16 * 1024));
+                cfgEnabled = MiniJson.boolField(cfg, "enabled", false);
+                cfgScale = clampDouble(doubleField(cfg, "scale", 3.0), 0.5, 10.0);
+                cfgProtect = MiniJson.boolField(cfg, "protectThinking", true);
+                cfgUpdatedAt = MiniJson.longField(cfg, "updatedAt", 0L);
+            } catch (Exception ignored) { }
+        }
+        out.put("enabled", bundleState == NativeSpeedMicroBundlePatcher.BUNDLE_SPEED_MICRO && cfgEnabled);
+        out.put("configEnabled", cfgEnabled);
+        out.put("scale", Math.round(cfgScale * 100.0) / 100.0);
+        out.put("protectThinking", cfgProtect);
+        out.put("updatedAt", cfgUpdatedAt);
+
+        boolean runtimeAlive = false;
+        boolean runtimeEnabled = false;
+        double runtimeScale = 1.0;
+        long protectedTimers = 0L;
+        String engineVersion = "";
+        File statusFile = new File(filesRoot, NativeSpeedMicroBundlePatcher.SPEED_STATUS_REL);
+        if (statusFile.isFile()) {
+            try {
+                Map<String, Object> st = MiniJson.parseObject(readUtf8File(statusFile, 16 * 1024));
+                boolean fileAlive = MiniJson.boolField(st, "alive", false);
+                runtimeAlive = isRunning && fileAlive && bundleState == NativeSpeedMicroBundlePatcher.BUNDLE_SPEED_MICRO;
+                runtimeEnabled = runtimeAlive && MiniJson.boolField(st, "enabled", false);
+                runtimeScale = runtimeAlive ? clampDouble(doubleField(st, "scale", 1.0), 0.5, 10.0) : 1.0;
+                protectedTimers = runtimeAlive ? Math.max(0L, MiniJson.longField(st, "protectedTimers", 0L)) : 0L;
+                engineVersion = MiniJson.stringField(st, "version");
+            } catch (Exception ignored) { }
+        }
+        out.put("runtimeAlive", runtimeAlive);
+        out.put("runtimeEnabled", runtimeEnabled);
+        out.put("runtimeScale", Math.round(runtimeScale * 100.0) / 100.0);
+        out.put("protectedTimers", protectedTimers);
+        out.put("engineVersion", engineVersion);
+        return out;
+    }
+
+    private void ensureMicroDllInstalled(File filesRoot, InputStream microDllStream, File tempDir) throws Exception {
+        File xingshuDir = new File(filesRoot, "xingshu");
+        if (!xingshuDir.isDirectory() && !xingshuDir.mkdirs() && !xingshuDir.isDirectory()) {
+            throw new IOException("无法创建游戏 xingshu 目录：" + xingshuDir.getAbsolutePath());
+        }
+        ensureWorldReadableDir(xingshuDir);
+
+        File dllTarget = new File(filesRoot, NativeSpeedMicroBundlePatcher.SPEED_DLL_REL);
+        if (dllTarget.isFile()) {
+            try {
+                if (hash(dllTarget).equals(PayloadSpec.SPEED_MICRO_SHA256)) {
+                    ensureWorldReadableFile(dllTarget);
+                    return;
+                }
+            } catch (Exception ignored) { }
+        }
+        if (microDllStream == null) {
+            throw new IOException("缺少极速微内核载荷文件，请重试开启");
+        }
+        File tmpDll = new File(tempDir, "speed-micro.dll.staging");
+        try {
+            receive(microDllStream, tmpDll, PayloadSpec.SPEED_MICRO_SHA256);
+            copy(tmpDll, dllTarget);
+            if (!hash(dllTarget).equals(PayloadSpec.SPEED_MICRO_SHA256)) {
+                throw new IOException("写入极速微内核后 SHA-256 校验失败");
+            }
+            ensureWorldReadableFile(dllTarget);
+        } finally {
+            tmpDll.delete();
+        }
+    }
+
+    private void writeSpeedConfig(File filesRoot, boolean enabled, double scale, boolean protectThinking, long updatedAt) throws IOException {
+        File xingshuDir = new File(filesRoot, "xingshu");
+        if (!xingshuDir.isDirectory() && !xingshuDir.mkdirs() && !xingshuDir.isDirectory()) {
+            throw new IOException("无法创建游戏 xingshu 目录：" + xingshuDir.getAbsolutePath());
+        }
+        ensureWorldReadableDir(xingshuDir);
+        double cleanScale = Math.round(clampDouble(scale, 0.5, 10.0) * 100.0) / 100.0;
+        Map<String, Object> cfg = new LinkedHashMap<>();
+        cfg.put("enabled", enabled);
+        cfg.put("scale", cleanScale);
+        cfg.put("protectThinking", protectThinking);
+        cfg.put("updatedAt", updatedAt > 0L ? updatedAt : System.currentTimeMillis());
+        File cfgFile = new File(filesRoot, NativeSpeedMicroBundlePatcher.SPEED_CONFIG_REL);
+        writeTextFileAtomic(cfgFile, MiniJson.stringify(cfg));
+        ensureWorldReadableFile(cfgFile);
+    }
+
+    synchronized String manageSpeedEngine(String packageName, String op, String payloadJson, InputStream microDllStream) {
+        try {
+            String pkg = GamePackageCatalog.requireValidPackageName(packageName);
+            if (op == null || !op.matches("status|apply|restore")) {
+                throw new IllegalArgumentException("极速引擎操作无效");
+            }
+            File filesRoot = GamePackageCatalog.filesRoot(pkg);
+            File speedRoot = GamePackageCatalog.speedMicroRoot(pkg);
+            if (!filesRoot.isDirectory()) {
+                if ("status".equals(op)) {
+                    Map<String, Object> missing = buildSpeedEngineStatusMap(
+                        pkg, filesRoot, speedRoot, null, NativeSpeedMicroBundlePatcher.BUNDLE_MISSING, false
+                    );
+                    return MiniJson.stringify(missing);
+                }
+                throw new IOException("未找到该渠道游戏数据目录，请先启动一次游戏进入大厅后再试。");
+            }
+
+            boolean isRunning = false;
+            try { isRunning = running(pkg); } catch (Exception ignored) { }
+
+            NativeSpeedMicroBundlePatcher.BundleLocation loc = NativeSpeedMicroBundlePatcher.locateActiveAssemblyBundle(filesRoot);
+            if (loc == null) {
+                if ("status".equals(op)) {
+                    Map<String, Object> missing = buildSpeedEngineStatusMap(
+                        pkg, filesRoot, speedRoot, null, NativeSpeedMicroBundlePatcher.BUNDLE_MISSING, isRunning
+                    );
+                    return MiniJson.stringify(missing);
+                }
+                throw new IOException("未在游戏目录中找到官方热更资源包，请先启动游戏完成资源更新并进入大厅一次后再试。");
+            }
+
+            String targetSha = hash(loc.bundleFile);
+            int bundleState = detectSpeedBundleStateFast(pkg, loc, targetSha);
+
+            if ("status".equals(op)) {
+                Map<String, Object> status = buildSpeedEngineStatusMap(pkg, filesRoot, speedRoot, loc, bundleState, isRunning);
+                return MiniJson.stringify(status);
+            }
+
+            if (!speedRoot.isDirectory() && !speedRoot.mkdirs() && !speedRoot.isDirectory()) {
+                throw new IOException("无法创建极速引擎备份目录");
+            }
+
+            if ("apply".equals(op)) {
+                Map<String, Object> req = payloadJson == null || payloadJson.trim().isEmpty()
+                    ? Collections.emptyMap()
+                    : MiniJson.parseObject(payloadJson);
+                boolean reqEnabled = MiniJson.boolField(req, "enabled", false);
+                double reqScale = clampDouble(doubleField(req, "scale", 3.0), 0.5, 10.0);
+                boolean reqProtect = MiniJson.boolField(req, "protectThinking", true);
+                long reqUpdatedAt = MiniJson.longField(req, "updatedAt", System.currentTimeMillis());
+
+                if (bundleState == NativeSpeedMicroBundlePatcher.BUNDLE_FULL_XINGSHU) {
+                    throw new IOException("当前渠道已安装完整星枢核心框架（已自带游戏变速与 20 项模块），独立极速引擎与之互斥；如需改用无框架纯加速，请先在「模组」页卸载星枢框架还原官方原版。");
+                }
+
+                if (bundleState == NativeSpeedMicroBundlePatcher.BUNDLE_SPEED_MICRO) {
+                    // Live hot-update path: allowed even while the game is running!
+                    ensureMicroDllInstalled(filesRoot, microDllStream, speedRoot);
+                    writeSpeedConfig(filesRoot, reqEnabled, reqScale, reqProtect, reqUpdatedAt);
+                    Map<String, Object> status = buildSpeedEngineStatusMap(pkg, filesRoot, speedRoot, loc, bundleState, isRunning);
+                    status.put("liveUpdated", Boolean.TRUE);
+                    return MiniJson.stringify(status);
+                }
+
+                if (bundleState == NativeSpeedMicroBundlePatcher.BUNDLE_VANILLA) {
+                    if (!reqEnabled) {
+                        if (new File(filesRoot, NativeSpeedMicroBundlePatcher.SPEED_CONFIG_REL).isFile()) {
+                            writeSpeedConfig(filesRoot, false, reqScale, reqProtect, reqUpdatedAt);
+                        }
+                        Map<String, Object> status = buildSpeedEngineStatusMap(pkg, filesRoot, speedRoot, loc, bundleState, isRunning);
+                        return MiniJson.stringify(status);
+                    }
+
+                    // First-time on-device cross-version auto-adaptation patch
+                    if (running(pkg)) {
+                        throw new IOException("首次开启独立极速引擎需要自动适配当前版本热更包，请先完全退出游戏后再开启；适配完成后即可在游戏运行中随时切回本页实时调速。");
+                    }
+
+                    try (RandomAccessFile guard = new RandomAccessFile(new File(speedRoot, "transaction.lock"), "rw");
+                         FileLock lock = guard.getChannel().tryLock()) {
+                        if (lock == null) throw new IOException("另一个极速引擎操作正在进行，请稍后重试");
+                        if (running(pkg)) {
+                            throw new IOException("游戏已启动，请退出后再开启极速引擎");
+                        }
+                        probe(loc.bundleFile);
+
+                        byte[] origBytes = NativeSpeedMicroBundlePatcher.readFileLimited(loc.bundleFile, 64 * 1024 * 1024);
+                        int verifiedState = NativeSpeedMicroBundlePatcher.inspectBundleBytes(origBytes);
+                        if (verifiedState == NativeSpeedMicroBundlePatcher.BUNDLE_FULL_XINGSHU) {
+                            throw new IOException("当前渠道已安装完整星枢核心框架，请先还原原版再开启独立极速引擎");
+                        }
+                        if (verifiedState == NativeSpeedMicroBundlePatcher.BUNDLE_SPEED_MICRO) {
+                            ensureMicroDllInstalled(filesRoot, microDllStream, speedRoot);
+                            writeSpeedConfig(filesRoot, true, reqScale, reqProtect, reqUpdatedAt);
+                            Map<String, Object> status = buildSpeedEngineStatusMap(
+                                pkg, filesRoot, speedRoot, loc, NativeSpeedMicroBundlePatcher.BUNDLE_SPEED_MICRO, false
+                            );
+                            return MiniJson.stringify(status);
+                        }
+                        if (verifiedState != NativeSpeedMicroBundlePatcher.BUNDLE_VANILLA) {
+                            throw new IOException("未能在当前热更包中识别官方核心程序集，无法启用极速引擎");
+                        }
+
+                        File backupDir = speedMicroBackupDir(speedRoot, loc.bundleRelativePath);
+                        if (!backupDir.isDirectory() && !backupDir.mkdirs() && !backupDir.isDirectory()) {
+                            throw new IOException("无法创建版本备份目录");
+                        }
+                        ensureMicroDllInstalled(filesRoot, microDllStream, backupDir);
+
+                        NativeSpeedMicroBundlePatcher.PatchResult pr = NativeSpeedMicroBundlePatcher.patchBundleBytes(origBytes);
+                        File vanillaBackup = new File(backupDir, "vanilla.__data");
+                        NativeSpeedMicroBundlePatcher.writeFileAtomic(vanillaBackup, origBytes);
+                        if (!hash(vanillaBackup).equals(pr.originalSha256)) {
+                            throw new IOException("原版备份校验失败，未修改游戏文件");
+                        }
+
+                        File patchedStaging = new File(backupDir, "patched.staging");
+                        try {
+                            NativeSpeedMicroBundlePatcher.writeFileAtomic(patchedStaging, pr.patchedBundle);
+                            if (!hash(patchedStaging).equals(pr.patchedSha256)) {
+                                throw new IOException("适配产物校验失败，未修改游戏文件");
+                            }
+                            writeSpeedConfig(filesRoot, true, reqScale, reqProtect, reqUpdatedAt);
+
+                            Map<String, Object> meta = new LinkedHashMap<>();
+                            meta.put("packageName", pkg);
+                            meta.put("bundleRelativePath", loc.bundleRelativePath);
+                            meta.put("catalogVersion", loc.catalogVersion);
+                            meta.put("gameVersion", readInstalledGameVersionBestEffort(pkg));
+                            meta.put("vanillaSha256", pr.originalSha256);
+                            meta.put("patchedSha256", pr.patchedSha256);
+                            meta.put("patchedAt", System.currentTimeMillis());
+                            writeTextFileAtomic(new File(backupDir, "meta.json"), MiniJson.stringify(meta));
+
+                            if (running(pkg)) {
+                                throw new IOException("适配期间游戏已启动，已中止写入，未修改游戏文件");
+                            }
+                            try {
+                                // Overwrite existing inode in-place to preserve game UID & SELinux context.
+                                copy(patchedStaging, loc.bundleFile);
+                                if (!hash(loc.bundleFile).equals(pr.patchedSha256)) {
+                                    throw new IOException("写入后 SHA-256 校验失败");
+                                }
+                            } catch (Exception writeErr) {
+                                copy(vanillaBackup, loc.bundleFile);
+                                if (!hash(loc.bundleFile).equals(pr.originalSha256)) {
+                                    throw new IOException("写入及回滚均失败，请在游戏内执行资源修复");
+                                }
+                                throw new IOException("写入极速引擎失败，已自动回滚至原版：" + writeErr.getMessage());
+                            }
+                        } finally {
+                            patchedStaging.delete();
+                        }
+
+                        Map<String, Object> status = buildSpeedEngineStatusMap(
+                            pkg, filesRoot, speedRoot, loc, NativeSpeedMicroBundlePatcher.BUNDLE_SPEED_MICRO, false
+                        );
+                        status.put("justPatched", Boolean.TRUE);
+                        return MiniJson.stringify(status);
+                    }
+                }
+
+                throw new IOException("当前热更资源包状态异常，无法启用极速引擎");
+            }
+
+            // op == "restore"
+            if (bundleState == NativeSpeedMicroBundlePatcher.BUNDLE_FULL_XINGSHU) {
+                throw new IOException("当前安装的是完整星枢核心框架，请前往「模组」页卸载并还原官方原版。");
+            }
+            if (bundleState == NativeSpeedMicroBundlePatcher.BUNDLE_VANILLA) {
+                cleanupSpeedMicroFiles(filesRoot);
+                Map<String, Object> status = buildSpeedEngineStatusMap(
+                    pkg, filesRoot, speedRoot, loc, NativeSpeedMicroBundlePatcher.BUNDLE_VANILLA, isRunning
+                );
+                status.put("restored", Boolean.TRUE);
+                return MiniJson.stringify(status);
+            }
+            if (running(pkg)) {
+                throw new IOException("卸载独立极速引擎并还原纯净原版需要先完全退出游戏后再试。");
+            }
+            try (RandomAccessFile guard = new RandomAccessFile(new File(speedRoot, "transaction.lock"), "rw");
+                 FileLock lock = guard.getChannel().tryLock()) {
+                if (lock == null) throw new IOException("另一个极速引擎操作正在进行，请稍后重试");
+                if (running(pkg)) throw new IOException("游戏已启动，请退出后再还原原版");
+
+                File backupDir = speedMicroBackupDir(speedRoot, loc.bundleRelativePath);
+                File metaFile = new File(backupDir, "meta.json");
+                File vanillaBackup = new File(backupDir, "vanilla.__data");
+                String expectedVanillaSha = "";
+                File chosenBackup = null;
+
+                if (metaFile.isFile() && vanillaBackup.isFile()) {
+                    try {
+                        Map<String, Object> meta = MiniJson.parseObject(readUtf8File(metaFile, 64 * 1024));
+                        String sha = MiniJson.stringField(meta, "vanillaSha256");
+                        if (sha.length() == 64 && hash(vanillaBackup).equals(sha)
+                                && NativeSpeedMicroBundlePatcher.inspectBundleFile(vanillaBackup) == NativeSpeedMicroBundlePatcher.BUNDLE_VANILLA) {
+                            chosenBackup = vanillaBackup;
+                            expectedVanillaSha = sha;
+                        }
+                    } catch (Exception ignored) { }
+                }
+                if (chosenBackup == null) {
+                    final CoreRuntimeSpec spec = this.activeSpec;
+                    if (spec.bundleRelativePath.equals(loc.bundleRelativePath)) {
+                        try {
+                            File officialBackup = new File(GamePackageCatalog.backupRoot(pkg, spec.vanillaSha256), "official.__data");
+                            if (officialBackup.isFile() && hash(officialBackup).equals(spec.vanillaSha256)) {
+                                chosenBackup = officialBackup;
+                                expectedVanillaSha = spec.vanillaSha256;
+                            }
+                        } catch (Exception ignored) { }
+                    }
+                }
+                if (chosenBackup == null) {
+                    throw new IOException("未找到该版本的原版热更备份，请在游戏登录界面点击「资源修复」恢复纯净原版。");
+                }
+
+                probe(loc.bundleFile);
+                copy(chosenBackup, loc.bundleFile);
+                if (!hash(loc.bundleFile).equals(expectedVanillaSha)) {
+                    throw new IOException("还原原版后 SHA-256 校验失败，请使用游戏内资源修复。");
+                }
+                cleanupSpeedMicroFiles(filesRoot);
+                Map<String, Object> status = buildSpeedEngineStatusMap(
+                    pkg, filesRoot, speedRoot, loc, NativeSpeedMicroBundlePatcher.BUNDLE_VANILLA, false
+                );
+                status.put("restored", Boolean.TRUE);
+                return MiniJson.stringify(status);
+            }
+        } catch (Exception e) {
+            return MiniJson.stringify(Collections.singletonMap("error", friendly(e)));
+        }
     }
 
     private static double doubleField(Map<String, Object> map, String key, double fallback) {

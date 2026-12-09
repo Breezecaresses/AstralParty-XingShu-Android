@@ -248,6 +248,22 @@ final class LocalAdbInstaller implements Closeable {
         }
     }
 
+    String replaceCoreManual(String packageName, java.io.File bundleFile) throws Exception {
+        String pkg = GamePackageCatalog.requireValidPackageName(packageName);
+        if (bundleFile == null || !bundleFile.isFile()) {
+            throw new IOException("缺少待替换的核心插件文件。");
+        }
+        shell("mkdir -p " + quote(LocalInstallerMain.STAGING), 20000);
+        try {
+            pushFile(bundleFile, "manual_core.__data");
+            return operation("manual-core", pkg);
+        } finally {
+            try {
+                shell("rm -f " + quote(LocalInstallerMain.STAGING + "/manual_core.__data"), 20000);
+            } catch (Exception ignored) { }
+        }
+    }
+
     String installModPack(String packageName, String metaJson, java.io.File modZipFile) throws Exception {
         String pkg = GamePackageCatalog.requireValidPackageName(packageName);
         if (modZipFile == null || !modZipFile.isFile()) {
@@ -313,6 +329,28 @@ final class LocalAdbInstaller implements Closeable {
         } finally {
             try {
                 shell("rm -f " + quote(LocalInstallerMain.STAGING + "/customize_import.bin"), 20000);
+            } catch (Exception ignored) { }
+        }
+    }
+
+    String manageSpeedEngine(String packageName, String op, String payloadJson, java.io.File stagedMicroDll) throws Exception {
+        String pkg = GamePackageCatalog.requireValidPackageName(packageName);
+        if (op == null || !op.matches("status|apply|restore")) {
+            throw new IllegalArgumentException("极速引擎操作无效");
+        }
+        String raw = payloadJson == null || payloadJson.trim().isEmpty() ? "{}" : payloadJson;
+        String b64 = Base64.getEncoder().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
+        boolean pushDll = "apply".equals(op) && stagedMicroDll != null && stagedMicroDll.isFile();
+        if (!pushDll) {
+            return operation("speed-engine", pkg, op, b64);
+        }
+        shell("mkdir -p " + quote(LocalInstallerMain.STAGING), 20000);
+        try {
+            pushFile(stagedMicroDll, "speed_micro.bin");
+            return operation("speed-engine", pkg, op, b64);
+        } finally {
+            try {
+                shell("rm -f " + quote(LocalInstallerMain.STAGING + "/speed_micro.bin"), 20000);
             } catch (Exception ignored) { }
         }
     }

@@ -373,6 +373,45 @@ internal fun XingShuMobileApp(controller: AppController) {
             )
         }
 
+        // Manual Core Bundle Replace Confirm Dialog
+        val manualPrompt = controller.manualCorePrompt
+        if (manualPrompt != null) {
+            AlertDialog(
+                onDismissRequest = { controller.dismissManualCorePrompt() },
+                title = { Text("确认手动替换核心插件文件") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("即将用本地选择的 UnityFS 核心文件替换目标游戏缓存，替换前会自动备份当前文件，随时可点击「还原原版」恢复。")
+                        Text(
+                            text = "目标渠道：${manualPrompt.channelLabel}（${manualPrompt.packageName}）\n"
+                                + "文件名：${manualPrompt.fileName}\n"
+                                + "体积：${PayloadDownloadManager.formatBytes(manualPrompt.sizeBytes)}\n"
+                                + "SHA-256：${manualPrompt.sha256.take(16)}…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "请确认游戏已彻底退出后再继续。",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { controller.dismissManualCorePrompt() }) {
+                        Text("取消")
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { controller.confirmManualCoreReplace() },
+                    ) {
+                        Text("确认替换")
+                    }
+                },
+            )
+        }
+
         // App Self-Update Dialog
         val upd = controller.availableUpdate
         if (controller.showUpdateModal && upd != null) {

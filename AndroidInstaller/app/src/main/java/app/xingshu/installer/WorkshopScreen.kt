@@ -83,6 +83,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -554,49 +560,7 @@ private fun EmoteReactionBar(
     val busy = controller.reactionBusyModId == mod.id
     val items = mod.reactions
 
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        items.forEach { entry ->
-            val selected = entry.emoteId in viewerEmoteIds
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                ),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable(enabled = !busy) {
-                        controller.toggleModReaction(mod, entry.emoteId, "toggle")
-                    },
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    EmoteStickerView(
-                        emoteId = entry.emoteId,
-                        contentDescription = GameEmoteCatalog.displayName(entry.emoteId),
-                        size = 24.dp,
-                        cornerRadius = 6.dp,
-                        controller = controller,
-                    )
-                    Text(
-                        text = entry.count.toString(),
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        ),
-                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
-        }
-
+    val addButton: @Composable () -> Unit = {
         Surface(
             shape = RoundedCornerShape(999.dp),
             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f),
@@ -626,6 +590,127 @@ private fun EmoteReactionBar(
                     text = "加表情",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+    }
+
+    val renderPill: @Composable (PlatformAccountClient.ReactionEntry) -> Unit = { entry ->
+        val selected = entry.emoteId in viewerEmoteIds
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+            ),
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .clickable(enabled = !busy) {
+                    controller.toggleModReaction(mod, entry.emoteId, "toggle")
+                },
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                EmoteStickerView(
+                    emoteId = entry.emoteId,
+                    contentDescription = GameEmoteCatalog.displayName(entry.emoteId),
+                    size = 24.dp,
+                    cornerRadius = 6.dp,
+                    controller = controller,
+                )
+                Text(
+                    text = entry.count.toString(),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    ),
+                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+    }
+
+    if (items.size <= 4) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            items.forEach { renderPill(it) }
+            addButton()
+        }
+        return
+    }
+
+    // Cap reactions list to 3 rows (~118.dp) with vertical scrolling matching Desktop Hub,
+    // and keep "+ 加表情" always reachable directly below.
+    val pillsScroll = rememberScrollState()
+    val thumbColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
+    val fadeSurface = MaterialTheme.colorScheme.surface
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 118.dp)
+                .drawWithContent {
+                    drawContent()
+                    val maxVal = pillsScroll.maxValue
+                    if (maxVal > 0 && size.height > 12f) {
+                        val totalH = size.height + maxVal.toFloat()
+                        val thumbH = (size.height * (size.height / totalH)).coerceIn(22f, size.height * 0.7f)
+                        val progress = (pillsScroll.value.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f)
+                        val thumbY = progress * (size.height - thumbH)
+                        val barW = 3.dp.toPx()
+                        drawRoundRect(
+                            color = thumbColor,
+                            topLeft = Offset(size.width - barW, thumbY),
+                            size = Size(barW, thumbH),
+                            cornerRadius = CornerRadius(barW / 2f, barW / 2f),
+                        )
+                    }
+                },
+        ) {
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(pillsScroll)
+                    .padding(end = if (pillsScroll.maxValue > 0) 8.dp else 0.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items.forEach { renderPill(it) }
+            }
+            if (pillsScroll.canScrollForward) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(16.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, fadeSurface.copy(alpha = 0.88f)),
+                            ),
+                        ),
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            addButton()
+            if (pillsScroll.maxValue > 0) {
+                Text(
+                    text = "共 ${items.size} 种表情 · 可上下滑动",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

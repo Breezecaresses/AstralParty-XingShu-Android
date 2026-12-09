@@ -103,4 +103,36 @@ class OnboardingGuidePolicyTest {
         assertTrue(tips.any { it.brand.contains("vivo") && it.splitGesture.contains("分屏") })
         assertTrue(tips.any { it.brand.contains("华为") && it.splitGesture.contains("分屏") })
     }
+
+    @Test
+    fun authorizeStepAutoAdvancesOnlyOnFreshConnectionTransition() {
+        assertTrue(
+            OnboardingGuidePolicy.shouldAutoAdvanceFromAuthorize(
+                step = OnboardingGuideStep.AUTHORIZE,
+                wasConnectedOnEnter = false,
+                isConnectedNow = true,
+            )
+        )
+        assertFalse(
+            OnboardingGuidePolicy.shouldAutoAdvanceFromAuthorize(
+                step = OnboardingGuideStep.AUTHORIZE,
+                wasConnectedOnEnter = true,
+                isConnectedNow = true,
+            )
+        )
+        assertFalse(
+            OnboardingGuidePolicy.shouldAutoAdvanceFromAuthorize(
+                step = OnboardingGuideStep.AUTHORIZE,
+                wasConnectedOnEnter = false,
+                isConnectedNow = false,
+            )
+        )
+        assertFalse(
+            OnboardingGuidePolicy.shouldAutoAdvanceFromAuthorize(
+                step = OnboardingGuideStep.SELECT_GAME,
+                wasConnectedOnEnter = false,
+                isConnectedNow = true,
+            )
+        )
+    }
 }

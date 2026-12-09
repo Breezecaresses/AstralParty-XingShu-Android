@@ -111,6 +111,15 @@ data class ConflictPrompt(
     val summary: String,
 )
 
+data class ManualCorePrompt(
+    val packageName: String,
+    val channelLabel: String,
+    val fileName: String,
+    val sizeBytes: Long,
+    val sha256: String,
+    val stagedFile: File,
+)
+
 data class LobbyBgMediaEntry(
     val name: String,
     val kind: String,
@@ -156,6 +165,23 @@ data class CustomizeTuningState(
     val fontCjkOnly: Boolean = false,
     val fontReplaceHeadings: Boolean = true,
     val homeUiDebug: HomeUiDebugState = HomeUiDebugState(),
+)
+
+data class SpeedEngineState(
+    val bundleState: String = "unverified",
+    val enabled: Boolean = false,
+    val scale: Float = 3.0f,
+    val protectThinking: Boolean = true,
+    val gameRunning: Boolean = false,
+    val runtimeAlive: Boolean = false,
+    val runtimeEnabled: Boolean = false,
+    val runtimeScale: Float = 1.0f,
+    val protectedTimers: Long = 0L,
+    val catalogVersion: String = "",
+    val gameVersion: String = "",
+    val hasBackup: Boolean = false,
+    val microDllInstalled: Boolean = false,
+    val notice: String = "",
 )
 
 @Stable
@@ -220,12 +246,20 @@ internal class AppController(private val activity: Activity) {
     var batchModsBusy by mutableStateOf(false)
     var nativeAntiCensorEnabled by mutableStateOf(false)
     var nativeAntiCensorBusy by mutableStateOf(false)
+    var speedEngine by mutableStateOf(
+        SpeedEngineState(
+            scale = prefs.getFloat("speedEngineScale", 3.0f).coerceIn(1.0f, 10.0f),
+            protectThinking = prefs.getBoolean("speedEngineProtectThinking", true),
+        )
+    )
+    var speedEngineBusy by mutableStateOf(false)
     var statusText by mutableStateOf("就绪：可直接启动官方原版游戏；连接授权后可按需安装官方插件或功能模组。")
     var lastResultText by mutableStateOf("")
     var logExpanded by mutableStateOf(false)
     val logs = mutableStateListOf<String>()
     var runtimeProgress by mutableStateOf(RuntimeProgressState())
     var conflictPrompt by mutableStateOf<ConflictPrompt?>(null)
+    var manualCorePrompt by mutableStateOf<ManualCorePrompt?>(null)
     var cacheBytes by mutableLongStateOf(0L)
     var coreSpec by mutableStateOf(CoreRuntimeSpec.embedded())
     @Volatile private var lastShizukuSpecJson: String? = null
@@ -317,6 +351,7 @@ internal class AppController(private val activity: Activity) {
 
     @Volatile private var disposed = false
     var onPickLocalArchiveRequest: (() -> Unit)? = null
+    var onPickManualCoreRequest: (() -> Unit)? = null
     var onPickWallpaperRequest: (() -> Unit)? = null
     var onPickLobbyBgImageRequest: (() -> Unit)? = null
     var onPickLobbyBgVideoRequest: (() -> Unit)? = null
@@ -498,6 +533,9 @@ internal class AppController(private val activity: Activity) {
         if (activeTab == NavTab.WORKSHOP) {
             refreshWorkshopIfStale(10_000L)
         }
+        if (isPrivilegeReady() && !speedEngineBusy) {
+            refreshSpeedEngineStatusAsync()
+        }
         refreshCoreSpecIfStaleAsync()
     }
 
@@ -594,6 +632,7 @@ internal class AppController(private val activity: Activity) {
         if (isPrivilegeReady()) {
             inspectSelectedAsync()
             refreshInstalledModsAsync()
+            refreshSpeedEngineStatusAsync()
             if (activeTab == NavTab.CUSTOMIZE) {
                 refreshCustomizeStateAsync()
             }
@@ -1279,6 +1318,7 @@ internal class AppController(private val activity: Activity) {
                     appendLog("渠道检测完成：${inspectOut.lineSequence().firstOrNull() ?: ""}")
                 }
                 refreshInstalledModsAsync()
+                refreshSpeedEngineStatusAsync()
             } catch (e: Exception) {
                 activity.runOnUiThread {
                     busy = false
@@ -1358,6 +1398,7 @@ internal class AppController(private val activity: Activity) {
                     toast(out.lineSequence().firstOrNull() ?: out)
                 }
                 refreshInstalledModsAsync()
+                refreshSpeedEngineStatusAsync()
             } catch (e: Exception) {
                 activity.runOnUiThread {
                     if (disposed) return@runOnUiThread
@@ -1738,6 +1779,141 @@ internal class AppController(private val activity: Activity) {
                     modTaskBusy = false
                     toast("卸载失败：${e.message}")
                 }
+            }
+        }
+    }
+
+    fun requestPickManualCoreBundle() {
+        if (busy || batchModsBusy) return
+        if (!isPrivilegeReady()) {
+            showConnectSheet = true
+            toast("手动替换核心文件前，请先连接 Root、无线调试或 Shizuku。")
+            return
+        }
+        onPickManualCoreRequest?.invoke()
+    }
+
+    fun dismissManualCorePrompt() {
+        val pending = manualCorePrompt
+        manualCorePrompt = null
+        if (pending != null) {
+            try { pending.stagedFile.delete() } catch (_: Exception) {}
+        }
+    }
+
+    fun prepareManualCoreBundleUri(uri: Uri) {
+        if (!isPrivilegeReady()) {
+            showConnectSheet = true
+            return
+        }
+        if (busy || batchModsBusy) {
+            toast("已有核心操作正在执行，请稍候。")
+            return
+        }
+        busy = true
+        val pkg = selectedPackageName
+        val label = selectedChannel()?.label ?: GamePackageCatalog.classifyPackage(pkg).label
+        worker.execute {
+            var tempFile: File? = null
+            try {
+                val displayName = resolveDisplayName(uri) ?: "__data"
+                val cacheDir = PayloadDownloadManager.cacheDir(appContext).apply { mkdirs() }
+                tempFile = File.createTempFile("manual-core-", ".__data", cacheDir)
+                val digest = MessageDigest.getInstance("SHA-256")
+                var bytes = 0L
+                appContext.contentResolver.openInputStream(uri).use { input ->
+                    if (input == null) throw IOException("无法读取选中的文件")
+                    FileOutputStream(tempFile).use { output ->
+                        val buf = ByteArray(65536)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n == -1) break
+                            bytes += n
+                            if (bytes > InstallerEngine.MAX_MANUAL_CORE_BYTES) {
+                                throw IOException("文件超过 64 MB 限制，请确认选择的是星枢核心 __data 文件。")
+                            }
+                            digest.update(buf, 0, n)
+                            output.write(buf, 0, n)
+                        }
+                        output.flush()
+                    }
+                }
+                InstallerEngine.validateManualUnityFsHeader(tempFile)
+                val sha = PayloadDownloadManager.hex(digest.digest())
+                val staged = tempFile
+                tempFile = null
+                activity.runOnUiThread {
+                    busy = false
+                    if (disposed) {
+                        try { staged.delete() } catch (_: Exception) {}
+                        return@runOnUiThread
+                    }
+                    dismissManualCorePrompt()
+                    manualCorePrompt = ManualCorePrompt(
+                        packageName = pkg,
+                        channelLabel = label,
+                        fileName = displayName,
+                        sizeBytes = bytes,
+                        sha256 = sha,
+                        stagedFile = staged,
+                    )
+                }
+            } catch (e: Exception) {
+                try { tempFile?.delete() } catch (_: Exception) {}
+                activity.runOnUiThread {
+                    busy = false
+                    if (!disposed) toast(e.message ?: "校验所选核心文件失败")
+                }
+            }
+        }
+    }
+
+    fun confirmManualCoreReplace() {
+        val prompt = manualCorePrompt ?: return
+        if (busy || batchModsBusy) return
+        manualCorePrompt = null
+        busy = true
+        worker.execute {
+            try {
+                activity.runOnUiThread {
+                    runtimeProgress = RuntimeProgressState(
+                        active = true,
+                        received = prompt.sizeBytes,
+                        total = prompt.sizeBytes,
+                        speed = 0L,
+                        stage = "正在备份并手动替换核心插件文件…",
+                    )
+                }
+                val out = withPrivilegeBlocking(
+                    shizukuCall = { binder ->
+                        ParcelFileDescriptor.open(prompt.stagedFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                            binder.replaceCoreManual(prompt.packageName, pfd)
+                        }
+                    },
+                    rootCall = { it.replaceCoreManual(prompt.packageName, prompt.stagedFile) },
+                    adbCall = { it.replaceCoreManual(prompt.packageName, prompt.stagedFile) },
+                )
+                val scanJson = withPrivilegeBlocking({ it.scanPackages() }, { it.scanPackages() }, { it.scanPackages() })
+                activity.runOnUiThread {
+                    if (disposed) return@runOnUiThread
+                    busy = false
+                    runtimeProgress = RuntimeProgressState()
+                    lastResultText = out
+                    applyScannedPackages(scanJson)
+                    refreshCacheBytes()
+                    toast(out.lineSequence().firstOrNull() ?: out)
+                }
+                refreshInstalledModsAsync()
+                refreshSpeedEngineStatusAsync()
+            } catch (e: Exception) {
+                activity.runOnUiThread {
+                    if (disposed) return@runOnUiThread
+                    busy = false
+                    runtimeProgress = RuntimeProgressState()
+                    toast(e.message ?: "手动替换未完成")
+                }
+            } finally {
+                try { prompt.stagedFile.delete() } catch (_: Exception) {}
             }
         }
     }
@@ -2818,6 +2994,290 @@ internal class AppController(private val activity: Activity) {
             rootCall = { it.importCustomizeFile(pkg, targetKind, fileName, staged) },
             adbCall = { it.importCustomizeFile(pkg, targetKind, fileName, staged) },
         )
+    }
+
+    // ---- Standalone Cross-Version Pure Speed Micro-Engine ----
+
+    fun refreshSpeedEngineStatusAsync() {
+        if (!isPrivilegeReady() || disposed) return
+        val pkg = selectedPackageName
+        worker.execute {
+            if (disposed) return@execute
+            try {
+                val resp = executeSpeedEngineBlocking(pkg, "status", "{}", null)
+                activity.runOnUiThread {
+                    if (disposed) return@runOnUiThread
+                    applySpeedEngineResponseJson(resp, preservePreferredWhenInactive = true)
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun updateSpeedEnginePreferences(scale: Float, protectThinking: Boolean) {
+        val cleanScale = (Math.round(scale.coerceIn(1.0f, 10.0f) * 2f) / 2f).coerceIn(1.0f, 10.0f)
+        prefs.edit()
+            .putFloat("speedEngineScale", cleanScale)
+            .putBoolean("speedEngineProtectThinking", protectThinking)
+            .apply()
+        speedEngine = speedEngine.copy(scale = cleanScale, protectThinking = protectThinking, notice = "")
+        if (isPrivilegeReady() && speedEngine.bundleState == "speed_micro") {
+            applySpeedEngine(enabled = speedEngine.enabled, scale = cleanScale, protectThinking = protectThinking)
+        }
+    }
+
+    fun applySpeedEngine(enabled: Boolean, scale: Float = speedEngine.scale, protectThinking: Boolean = speedEngine.protectThinking) {
+        val cleanScale = (Math.round(scale.coerceIn(1.0f, 10.0f) * 10.0f) / 10.0f).coerceIn(1.0f, 10.0f)
+        prefs.edit()
+            .putFloat("speedEngineScale", cleanScale)
+            .putBoolean("speedEngineProtectThinking", protectThinking)
+            .apply()
+        if (!isPrivilegeReady()) {
+            speedEngine = speedEngine.copy(
+                scale = cleanScale,
+                protectThinking = protectThinking,
+                notice = "请先连接 Root / 无线调试 / Shizuku 授权后开启极速引擎。",
+            )
+            showConnectSheet = true
+            toast("请先连接授权后开启极速引擎")
+            return
+        }
+        if (speedEngineBusy || busy) return
+        val pkg = selectedPackageName
+        val needDll = enabled && (speedEngine.bundleState != "speed_micro" || !speedEngine.microDllInstalled)
+        speedEngineBusy = true
+        speedEngine = speedEngine.copy(scale = cleanScale, protectThinking = protectThinking, notice = "")
+
+        val payloadJson = JSONObject().apply {
+            put("enabled", enabled)
+            put("scale", cleanScale.toDouble())
+            put("protectThinking", protectThinking)
+            put("updatedAt", System.currentTimeMillis())
+        }.toString()
+
+        worker.execute {
+            try {
+                val stagedDll = if (needDll) ensureExtractedSpeedMicroAssetBlocking() else null
+                val resp = executeSpeedEngineBlocking(pkg, "apply", payloadJson, stagedDll)
+                val parsed = MiniJson.parseObject(resp)
+                val err = MiniJson.stringField(parsed, "error")
+                val justPatched = MiniJson.boolField(parsed, "justPatched", false)
+                val liveUpdated = MiniJson.boolField(parsed, "liveUpdated", false)
+                val scanJson = if (justPatched && err.isEmpty()) {
+                    try {
+                        withPrivilegeBlocking({ it.scanPackages() }, { it.scanPackages() }, { it.scanPackages() })
+                    } catch (_: Exception) {
+                        null
+                    }
+                } else {
+                    null
+                }
+                activity.runOnUiThread {
+                    if (disposed) return@runOnUiThread
+                    speedEngineBusy = false
+                    if (scanJson != null) {
+                        applyScannedPackages(scanJson)
+                    }
+                    val parseErr = applySpeedEngineResponseJson(resp, preservePreferredWhenInactive = false)
+                    if (parseErr != null) {
+                        speedEngine = speedEngine.copy(notice = parseErr)
+                        appendLog("极速引擎操作未完成：$parseErr")
+                        toast(parseErr)
+                    } else if (justPatched) {
+                        val verTag = speedEngine.catalogVersion.ifEmpty { speedEngine.gameVersion }.ifEmpty { "当前版本" }
+                        val msg = String.format(
+                            Locale.US,
+                            "极速引擎已自动适配（%s）并开启 %.1fx，启动游戏即生效；局内随时可切回实时调速。",
+                            verTag,
+                            speedEngine.scale,
+                        )
+                        speedEngine = speedEngine.copy(notice = msg)
+                        appendLog(msg)
+                        toast(msg)
+                    } else if (liveUpdated) {
+                        val msg = if (speedEngine.enabled) {
+                            String.format(Locale.US, "极速引擎已实时调整为 %.1fx。", speedEngine.scale)
+                        } else {
+                            "极速引擎已实时暂停（恢复 1.0x 原速）。"
+                        }
+                        speedEngine = speedEngine.copy(notice = "")
+                        appendLog(msg)
+                        toast(msg)
+                    }
+                }
+            } catch (e: Exception) {
+                activity.runOnUiThread {
+                    if (disposed) return@runOnUiThread
+                    speedEngineBusy = false
+                    val msg = e.message ?: "极速引擎操作失败"
+                    speedEngine = speedEngine.copy(notice = msg)
+                    appendLog("极速引擎异常：$msg")
+                    toast(msg)
+                }
+            }
+        }
+    }
+
+    fun restoreSpeedEngineVanilla() {
+        if (!isPrivilegeReady()) {
+            showConnectSheet = true
+            toast("请先连接授权后再还原纯净原版")
+            return
+        }
+        if (speedEngineBusy || busy) return
+        val pkg = selectedPackageName
+        speedEngineBusy = true
+        speedEngine = speedEngine.copy(notice = "")
+
+        worker.execute {
+            try {
+                val resp = executeSpeedEngineBlocking(pkg, "restore", "{}", null)
+                val parsed = MiniJson.parseObject(resp)
+                val err = MiniJson.stringField(parsed, "error")
+                val scanJson = if (err.isEmpty()) {
+                    try {
+                        withPrivilegeBlocking({ it.scanPackages() }, { it.scanPackages() }, { it.scanPackages() })
+                    } catch (_: Exception) {
+                        null
+                    }
+                } else {
+                    null
+                }
+                activity.runOnUiThread {
+                    if (disposed) return@runOnUiThread
+                    speedEngineBusy = false
+                    if (scanJson != null) {
+                        applyScannedPackages(scanJson)
+                    }
+                    val parseErr = applySpeedEngineResponseJson(resp, preservePreferredWhenInactive = true)
+                    if (parseErr != null) {
+                        speedEngine = speedEngine.copy(notice = parseErr)
+                        appendLog("极速引擎还原失败：$parseErr")
+                        toast(parseErr)
+                    } else {
+                        val msg = "已卸载独立极速引擎并 100% 无损还原官方原版。"
+                        speedEngine = speedEngine.copy(notice = msg)
+                        appendLog(msg)
+                        toast(msg)
+                    }
+                }
+            } catch (e: Exception) {
+                activity.runOnUiThread {
+                    if (disposed) return@runOnUiThread
+                    speedEngineBusy = false
+                    val msg = e.message ?: "还原原版失败"
+                    speedEngine = speedEngine.copy(notice = msg)
+                    toast(msg)
+                }
+            }
+        }
+    }
+
+    private fun ensureExtractedSpeedMicroAssetBlocking(): File {
+        val target = File(appContext.cacheDir, "xingshu-speed-micro-${PayloadSpec.SPEED_MICRO_SHA256.take(12)}.bin")
+        if (target.isFile && target.length() == PayloadSpec.SPEED_MICRO_SIZE && sha256File(target) == PayloadSpec.SPEED_MICRO_SHA256) {
+            return target
+        }
+        val tmp = File(appContext.cacheDir, "${target.name}.tmp")
+        try {
+            appContext.assets.open("speed-micro.bin").use { input ->
+                FileOutputStream(tmp).use { output ->
+                    val buf = ByteArray(16384)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        output.write(buf, 0, n)
+                    }
+                    output.fd.sync()
+                }
+            }
+            if (sha256File(tmp) != PayloadSpec.SPEED_MICRO_SHA256) {
+                throw IOException("内置极速微内核校验失败，请重新安装启动器")
+            }
+            if (target.exists()) target.delete()
+            if (!tmp.renameTo(target)) {
+                FileInputStream(tmp).use { input ->
+                    FileOutputStream(target).use { output ->
+                        input.copyTo(output)
+                        output.fd.sync()
+                    }
+                }
+                tmp.delete()
+            }
+            return target
+        } catch (e: Exception) {
+            tmp.delete()
+            throw e
+        }
+    }
+
+    private fun sha256File(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { input ->
+            val buf = ByteArray(16384)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { String.format(Locale.US, "%02x", it.toInt() and 0xFF) }
+    }
+
+    private fun executeSpeedEngineBlocking(pkg: String, op: String, payloadJson: String, stagedMicroDll: File?): String {
+        return withPrivilegeBlocking(
+            shizukuCall = { binder ->
+                val pfd = if (stagedMicroDll != null && stagedMicroDll.isFile) {
+                    ParcelFileDescriptor.open(stagedMicroDll, ParcelFileDescriptor.MODE_READ_ONLY)
+                } else {
+                    null
+                }
+                try {
+                    binder.manageSpeedEngine(pkg, op, payloadJson, pfd)
+                } finally {
+                    try { pfd?.close() } catch (_: Exception) {}
+                }
+            },
+            rootCall = { it.manageSpeedEngine(pkg, op, payloadJson, stagedMicroDll) },
+            adbCall = { it.manageSpeedEngine(pkg, op, payloadJson, stagedMicroDll) },
+        )
+    }
+
+    private fun applySpeedEngineResponseJson(json: String, preservePreferredWhenInactive: Boolean): String? {
+        return try {
+            val root = MiniJson.parseObject(json)
+            val err = MiniJson.stringField(root, "error")
+            if (err.isNotEmpty()) return err
+
+            val bundleState = MiniJson.stringField(root, "bundleState").ifEmpty { "unverified" }
+            val enabled = MiniJson.boolField(root, "enabled", false)
+            val updatedAt = MiniJson.longField(root, "updatedAt", 0L)
+            val remoteScale = ((root["scale"] as? Number)?.toFloat() ?: speedEngine.scale).coerceIn(1.0f, 10.0f)
+            val remoteProtect = MiniJson.boolField(root, "protectThinking", speedEngine.protectThinking)
+            val keepLocalPref = preservePreferredWhenInactive && bundleState != "speed_micro" && updatedAt == 0L
+            val nextScale = if (keepLocalPref) speedEngine.scale else remoteScale
+            val nextProtect = if (keepLocalPref) speedEngine.protectThinking else remoteProtect
+
+            speedEngine = speedEngine.copy(
+                bundleState = bundleState,
+                enabled = enabled,
+                scale = nextScale,
+                protectThinking = nextProtect,
+                gameRunning = MiniJson.boolField(root, "gameRunning", false),
+                runtimeAlive = MiniJson.boolField(root, "runtimeAlive", false),
+                runtimeEnabled = MiniJson.boolField(root, "runtimeEnabled", false),
+                runtimeScale = ((root["runtimeScale"] as? Number)?.toFloat() ?: 1.0f).coerceIn(0.5f, 10.0f),
+                protectedTimers = MiniJson.longField(root, "protectedTimers", 0L),
+                catalogVersion = MiniJson.stringField(root, "catalogVersion"),
+                gameVersion = MiniJson.stringField(root, "gameVersion"),
+                hasBackup = MiniJson.boolField(root, "hasBackup", false),
+                microDllInstalled = MiniJson.boolField(root, "microDllInstalled", false),
+                notice = if (bundleState == "speed_micro") speedEngine.notice else "",
+            )
+            null
+        } catch (e: Exception) {
+            e.message ?: "解析极速引擎状态失败"
+        }
     }
 
     private fun applyLobbyBgStateJson(json: String): String? {

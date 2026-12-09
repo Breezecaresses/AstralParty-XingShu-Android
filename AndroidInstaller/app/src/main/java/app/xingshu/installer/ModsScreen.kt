@@ -152,6 +152,7 @@ internal fun ModsScreen(
                                     text = when (coreState) {
                                         "installed" -> if (installedShort.isNotEmpty()) "已安装 $installedShort" else "已安装"
                                         "upgrade" -> "有新版 $targetShort"
+                                        "speed_micro" -> "独立极速引擎"
                                         "conflict" -> "冲突"
                                         "vanilla" -> "纯净原版"
                                         else -> "未检测"
@@ -175,6 +176,7 @@ internal fun ModsScreen(
                                 val fromVer = installedVerText.ifEmpty { "旧版星枢" }
                                 "目标：$channelLabel · 当前已安装：$fromVer -> 最新版：${controller.coreSpec.runtimeVersion}"
                             }
+                            "speed_micro" -> "目标：$channelLabel · 当前已启用首页独立极速引擎（免星枢框架）；点击下方按钮可切换完整星枢框架或还原纯净原版"
                             else -> "目标：$channelLabel · 最新核心：${controller.coreSpec.runtimeVersion}（游戏 ${controller.coreSpec.gameVersion}）"
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -268,6 +270,19 @@ internal fun ModsScreen(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("还原原版", maxLines = 1, softWrap = false)
                         }
+                    }
+
+                    FilledTonalButton(
+                        onClick = { controller.requestPickManualCoreBundle() },
+                        enabled = !controller.busy && !controller.batchModsBusy,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(38.dp),
+                    ) {
+                        Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("手动替换插件文件（选择本地 __data）", maxLines = 1, softWrap = false)
                     }
                 }
             }

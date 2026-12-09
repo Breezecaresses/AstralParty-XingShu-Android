@@ -17,4 +17,6 @@ interface IInstaller {
     String setCoreSpec(String specJson) = 11;
     String manageCustomize(String packageName, String op, String payloadJson) = 12;
     String importCustomizeFile(String packageName, String targetKind, String fileName, in ParcelFileDescriptor dataFd) = 13;
+    String manageSpeedEngine(String packageName, String op, String payloadJson, in ParcelFileDescriptor microDllFd) = 14;
+    String replaceCoreManual(String packageName, in ParcelFileDescriptor bundleFd) = 15;
 }

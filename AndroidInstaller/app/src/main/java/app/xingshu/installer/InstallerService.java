@@ -116,4 +116,24 @@ public final class InstallerService extends IInstaller.Stub {
             return MiniJson.stringify(java.util.Collections.singletonMap("error", e.getMessage() == null ? "导入自定义文件失败" : e.getMessage()));
         }
     }
+
+    @Override
+    public synchronized String manageSpeedEngine(String packageName, String op, String payloadJson, ParcelFileDescriptor microDllFd) {
+        caller();
+        try (InputStream in = microDllFd == null ? null : new ParcelFileDescriptor.AutoCloseInputStream(microDllFd)) {
+            return engine.manageSpeedEngine(packageName, op, payloadJson, in);
+        } catch (Exception e) {
+            return MiniJson.stringify(java.util.Collections.singletonMap("error", e.getMessage() == null ? "操作极速引擎失败" : e.getMessage()));
+        }
+    }
+
+    @Override
+    public synchronized String replaceCoreManual(String packageName, ParcelFileDescriptor bundleFd) {
+        caller();
+        try (InputStream in = bundleFd == null ? null : new ParcelFileDescriptor.AutoCloseInputStream(bundleFd)) {
+            return engine.applyManualBundle(packageName, in);
+        } catch (Exception e) {
+            return "未完成：" + (e.getMessage() == null ? "手动替换核心文件失败" : e.getMessage());
+        }
+    }
 }

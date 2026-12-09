@@ -57,10 +57,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,6 +84,28 @@ internal fun OnboardingGuideOverlay(controller: AppController) {
     val step = OnboardingGuideStep.fromIndex(controller.onboardingStep)
     val isTablet = LocalConfiguration.current.screenWidthDp >= 600
     val scrollState = rememberScrollState()
+    val privReady = controller.isPrivilegeReady()
+    var authStepEnteredConnected by remember { mutableStateOf(false) }
+
+    LaunchedEffect(step) {
+        scrollState.scrollTo(0)
+        if (step == OnboardingGuideStep.AUTHORIZE) {
+            authStepEnteredConnected = controller.isPrivilegeReady()
+        }
+    }
+
+    LaunchedEffect(step, privReady) {
+        if (step == OnboardingGuideStep.AUTHORIZE && !privReady) {
+            authStepEnteredConnected = false
+        } else if (OnboardingGuidePolicy.shouldAutoAdvanceFromAuthorize(step, authStepEnteredConnected, privReady)) {
+            delay(450L)
+            if (OnboardingGuideStep.fromIndex(controller.onboardingStep) == OnboardingGuideStep.AUTHORIZE
+                && controller.isPrivilegeReady()
+            ) {
+                controller.onboardingStep = OnboardingGuideStep.INSTALL_CORE.index
+            }
+        }
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.background,

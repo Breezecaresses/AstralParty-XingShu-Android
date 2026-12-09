@@ -23,6 +23,12 @@ class MainActivity : ComponentActivity() {
         if (uri != null) controller.installLocalArchiveUri(uri)
     }
 
+    private val pickManualCoreBundle = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) controller.prepareManualCoreBundleUri(uri)
+    }
+
     private val pickWallpaperImage = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -60,6 +66,9 @@ class MainActivity : ComponentActivity() {
         controller = AppController(this).apply {
             onPickLocalArchiveRequest = {
                 pickLocalArchive.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*"))
+            }
+            onPickManualCoreRequest = {
+                pickManualCoreBundle.launch(arrayOf("*/*"))
             }
             onPickWallpaperRequest = {
                 pickWallpaperImage.launch(arrayOf("image/*"))

@@ -49,6 +49,19 @@ object OnboardingGuidePolicy {
         return true
     }
 
+    /**
+     * Auto-advance from step 3 (AUTHORIZE) to step 4 (INSTALL_CORE) when privilege
+     * transitions from disconnected -> connected on that step, while avoiding bouncing
+     * forward if the user was already connected and intentionally tapped "上一步".
+     */
+    fun shouldAutoAdvanceFromAuthorize(
+        step: OnboardingGuideStep,
+        wasConnectedOnEnter: Boolean,
+        isConnectedNow: Boolean,
+    ): Boolean {
+        return step == OnboardingGuideStep.AUTHORIZE && !wasConnectedOnEnter && isConnectedNow
+    }
+
     fun computeChecklistState(
         privilegeReady: Boolean,
         coreInstallState: String?,

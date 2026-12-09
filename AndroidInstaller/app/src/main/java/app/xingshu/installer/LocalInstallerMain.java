@@ -64,6 +64,11 @@ public final class LocalInstallerMain {
                         result = engine.apply(packageName, restore, conflictHash, p, v);
                     }
                     break;
+                case "manual-core":
+                    try (InputStream m = new FileInputStream(new File(STAGING, "manual_core.__data"))) {
+                        result = engine.applyManualBundle(packageName, m);
+                    }
+                    break;
                 case "install-mod":
                     if (args.length != 3 || !args[2].matches("[A-Za-z0-9+/=]{4,32768}")) {
                         throw new IllegalArgumentException("模组元数据无效");
@@ -113,6 +118,17 @@ public final class LocalInstallerMain {
                     String importName = new String(Base64.getDecoder().decode(args[3]), StandardCharsets.UTF_8);
                     try (InputStream cin = new FileInputStream(new File(STAGING, "customize_import.bin"))) {
                         result = engine.importCustomizeFile(packageName, args[2], importName, cin);
+                    }
+                    break;
+                case "speed-engine":
+                    if (args.length != 4 || !args[2].matches("status|apply|restore")
+                            || !args[3].matches("[A-Za-z0-9+/=]{2,8192}")) {
+                        throw new IllegalArgumentException("极速引擎参数无效");
+                    }
+                    String speedPayload = new String(Base64.getDecoder().decode(args[3]), StandardCharsets.UTF_8);
+                    File stagedMicro = new File(STAGING, "speed_micro.bin");
+                    try (InputStream sin = ("apply".equals(args[2]) && stagedMicro.isFile()) ? new FileInputStream(stagedMicro) : null) {
+                        result = engine.manageSpeedEngine(packageName, args[2], speedPayload, sin);
                     }
                     break;
                 default:
