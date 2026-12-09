@@ -109,19 +109,46 @@ final class NativeAntiCensorCodec {
             }
         }
         byte[] updated = encode(existing, enabled);
-        File tmp = new File(parent, apcFile.getName() + ".xingshu.tmp");
-        try (FileOutputStream fos = new FileOutputStream(tmp)) {
-            fos.write(updated);
-            fos.getFD().sync();
-        }
-        if (apcFile.exists() && !apcFile.delete()) {
-            // Fall through to renameTo or direct overwrite if unlink fails on FUSE/sdcardfs.
-        }
-        if (!tmp.renameTo(apcFile)) {
+        // If bootstrap.apc already exists, overwrite the inode in-place to preserve
+        // game UID ownership / SELinux context and avoid EACCES on sibling *.tmp under LocalADB.
+        if (apcFile.isFile()) {
             try (FileOutputStream fos = new FileOutputStream(apcFile)) {
                 fos.write(updated);
                 fos.getFD().sync();
-            } finally {
+            } catch (IOException writeErr) {
+                if (existing != null && existing.length > 0) {
+                    try (FileOutputStream rb = new FileOutputStream(apcFile)) {
+                        rb.write(existing);
+                        rb.getFD().sync();
+                    } catch (IOException ignored) {
+                    }
+                }
+                throw writeErr;
+            }
+            return readEnabled(apcFile);
+        }
+        File tmp = new File(parent, apcFile.getName() + ".xingshu.tmp");
+        boolean tmpWritten = false;
+        try (FileOutputStream fos = new FileOutputStream(tmp)) {
+            fos.write(updated);
+            fos.getFD().sync();
+            tmpWritten = true;
+        } catch (IOException ignored) {
+            // Fall back to direct creation if sibling *.tmp is blocked on FUSE/sdcardfs.
+        }
+        if (tmpWritten) {
+            if (apcFile.exists() && !apcFile.delete()) {
+                // Fall through to renameTo or direct overwrite if unlink fails on FUSE/sdcardfs.
+            }
+            if (tmp.renameTo(apcFile)) {
+                return readEnabled(apcFile);
+            }
+        }
+        try (FileOutputStream fos = new FileOutputStream(apcFile)) {
+            fos.write(updated);
+            fos.getFD().sync();
+        } finally {
+            if (tmpWritten) {
                 //noinspection ResultOfMethodCallIgnored
                 tmp.delete();
             }

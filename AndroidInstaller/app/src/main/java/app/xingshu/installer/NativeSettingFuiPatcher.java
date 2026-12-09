@@ -602,7 +602,7 @@ final class NativeSettingFuiPatcher {
                     }
                     byte[] patched = patchBundle(raw, true);
                     if (patched != null) {
-                        writeAtomic(entry.file, patched);
+                        writeTargetPreservingInode(entry.file, patched, raw);
                     }
                 }
                 synced++;
@@ -611,7 +611,7 @@ final class NativeSettingFuiPatcher {
                     try {
                         byte[] orig = readAllBytes(backup);
                         if (inspectBundle(orig) == STATE_HIDDEN) {
-                            writeAtomic(entry.file, orig);
+                            writeTargetPreservingInode(entry.file, orig, raw);
                             //noinspection ResultOfMethodCallIgnored
                             backup.delete();
                             synced++;
@@ -623,7 +623,7 @@ final class NativeSettingFuiPatcher {
                 if (state == STATE_VISIBLE) {
                     byte[] restored = patchBundle(raw, false);
                     if (restored != null) {
-                        writeAtomic(entry.file, restored);
+                        writeTargetPreservingInode(entry.file, restored, raw);
                     }
                 }
                 synced++;
@@ -644,15 +644,50 @@ final class NativeSettingFuiPatcher {
         }
     }
 
+    /**
+     * Overwrite an existing game bundle inode in-place to preserve the game's UID ownership
+     * and SELinux context under Android 11-16 FUSE/sdcardfs (where creating sibling *.tmp
+     * files inside /sdcard/Android/data/<pkg>/files/AssetBundles/... can fail with EACCES
+     * under LocalADB uid=2000).
+     */
+    private static void writeTargetPreservingInode(File target, byte[] bytes, byte[] rollbackBytes) throws IOException {
+        if (!target.isFile()) {
+            writeAtomic(target, bytes);
+            return;
+        }
+        try (FileOutputStream out = new FileOutputStream(target)) {
+            out.write(bytes);
+            out.getFD().sync();
+        } catch (IOException writeErr) {
+            if (rollbackBytes != null && rollbackBytes.length > 0) {
+                try (FileOutputStream rb = new FileOutputStream(target)) {
+                    rb.write(rollbackBytes);
+                    rb.getFD().sync();
+                } catch (IOException ignored) {
+                }
+            }
+            throw writeErr;
+        }
+    }
+
     private static void writeAtomic(File target, byte[] bytes) throws IOException {
         File parent = target.getParentFile();
         if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
             throw new IOException("无法创建目录：" + parent.getAbsolutePath());
         }
         File tmp = new File(parent, target.getName() + ".xingshu.tmp");
-        try (FileOutputStream out = new FileOutputStream(tmp)) {
-            out.write(bytes);
-            out.getFD().sync();
+        try {
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(bytes);
+                out.getFD().sync();
+            }
+        } catch (IOException tmpErr) {
+            // Fall back to direct write if creating a sibling temp file is denied on FUSE/sdcard.
+            try (FileOutputStream out = new FileOutputStream(target)) {
+                out.write(bytes);
+                out.getFD().sync();
+            }
+            return;
         }
         if (target.exists() && !target.delete()) {
             // Fall back to direct overwrite if delete fails on FUSE/sdcard
