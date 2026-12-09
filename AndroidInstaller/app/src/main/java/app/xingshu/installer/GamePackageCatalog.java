@@ -130,6 +130,11 @@ final class GamePackageCatalog {
         return new File("/data/local/tmp/xingshu-installer/" + valid + "/" + cleanSha);
     }
 
+    static File speedMicroRoot(String pkg) throws IOException {
+        String valid = requireValidPackageName(pkg);
+        return new File("/data/local/tmp/xingshu-installer/" + valid + "/speed-micro");
+    }
+
     static List<String> parseThirdPartyPackages(String pmOutput) {
         Set<String> pkgs = new LinkedHashSet<>();
         if (pmOutput != null) {

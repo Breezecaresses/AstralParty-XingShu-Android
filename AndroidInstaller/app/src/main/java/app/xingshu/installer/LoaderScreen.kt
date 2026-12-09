@@ -26,7 +26,9 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.Terminal
@@ -37,16 +39,24 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,6 +66,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 internal fun LoaderScreen(
@@ -87,6 +99,7 @@ internal fun LoaderScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     LoaderHeroCard(controller, selected, onOpenMods)
+                    LoaderSpeedEngineCard(controller, privReady, onOpenMods)
                     LoaderCustomizeShortcutCard(onOpenCustomize)
                 }
                 Column(
@@ -103,6 +116,7 @@ internal fun LoaderScreen(
             }
         } else {
             LoaderHeroCard(controller, selected, onOpenMods)
+            LoaderSpeedEngineCard(controller, privReady, onOpenMods)
             OnboardingChecklistCard(
                 controller = controller,
                 onOpenInstallCore = onOpenMods,
@@ -283,6 +297,7 @@ private fun LoaderRuntimeEnvCard(
                         } else {
                             "有新版 (→$targetShortVer)"
                         }
+                        "speed_micro" -> "独立极速引擎"
                         "conflict" -> "存在冲突"
                         "vanilla" -> "未安装 · 纯净"
                         "unverified" -> if (privReady) "待检测" else "纯净可用"
@@ -400,6 +415,345 @@ private fun LoaderRuntimeEnvCard(
                         modifier = Modifier.weight(1f),
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoaderSpeedEngineCard(
+    controller: AppController,
+    privReady: Boolean,
+    onOpenMods: () -> Unit,
+) {
+    val speed = controller.speedEngine
+    val busy = controller.speedEngineBusy || controller.busy
+    val isFullFramework = speed.bundleState == "full_xingshu"
+    val isPatched = speed.bundleState == "speed_micro"
+    val isActive = isPatched && speed.enabled
+
+    var sliderValue by remember { mutableFloatStateOf(speed.scale.coerceIn(1.0f, 10.0f)) }
+    LaunchedEffect(speed.scale) {
+        sliderValue = speed.scale.coerceIn(1.0f, 10.0f)
+    }
+
+    val presets = listOf(1.0f, 2.0f, 3.0f, 5.0f, 10.0f)
+    val scaleLabel = String.format(Locale.US, "%.1fx", sliderValue)
+
+    OutlinedCard(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f),
+        ),
+        border = BorderStroke(
+            width = if (isActive) 1.5.dp else 1.dp,
+            color = if (isActive) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
+            },
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(11.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        color = if (isActive) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        shape = RoundedCornerShape(13.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Speed,
+                            contentDescription = null,
+                            tint = if (isActive) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier
+                                .padding(8.dp)
+                                .size(22.dp),
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "极速引擎 · 纯加速",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val verTag = speed.catalogVersion.ifEmpty { speed.gameVersion }
+                            if (verTag.isNotEmpty()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
+                                    shape = RoundedCornerShape(8.dp),
+                                ) {
+                                    Text(
+                                        text = "v$verTag",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = "免星枢框架 · 官方更新后本地自动适配",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = isActive,
+                    onCheckedChange = { wantEnable ->
+                        if (!privReady) {
+                            controller.showConnectSheet = true
+                            controller.toast("请先连接授权后开启极速引擎")
+                        } else {
+                            controller.applySpeedEngine(
+                                enabled = wantEnable,
+                                scale = sliderValue,
+                                protectThinking = speed.protectThinking,
+                            )
+                        }
+                    },
+                    enabled = !busy && !isFullFramework,
+                )
+            }
+
+            if (controller.speedEngineBusy) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(4.dp)),
+                )
+            }
+
+            // Live status strip
+            val statusContainerColor = when {
+                isFullFramework -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f)
+                isActive && speed.runtimeAlive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.90f)
+                isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f)
+            }
+            val statusContentColor = when {
+                isFullFramework -> MaterialTheme.colorScheme.onTertiaryContainer
+                isActive -> MaterialTheme.colorScheme.onPrimaryContainer
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            val statusLine = when {
+                isFullFramework -> "当前已安装完整星枢核心框架（已自带游戏变速），独立极速引擎与之互斥；如需改用纯加速请先卸载星枢核心框架。"
+                isActive && speed.runtimeAlive -> {
+                    val liveVal = String.format(Locale.US, "%.1fx", speed.runtimeScale)
+                    val timerHint = if (speed.protectedTimers > 0L) " · 已保护 ${speed.protectedTimers} 处倒计时" else ""
+                    "游戏运行中 · 当前实时加速 $liveVal$timerHint；拖动滑块或切档 0.25 秒即时生效。"
+                }
+                isActive -> "已开启并完成本地适配（$scaleLabel），点击上方「启动游戏」直接生效；局内随时切回本页实时调速。"
+                isPatched -> "微内核已就绪但当前暂停（原速 1.0x）；拨开右上角开关随时恢复加速，无需重启游戏。"
+                !privReady -> "连接 Root / 本机无线调试 / Shizuku 后即可一键开启；首次开启需先退出游戏，之后支持局内实时热调。"
+                else -> "未开启。首次打开将自动备份当前版本官方热更包并在 1 秒内完成端侧适配（需先退出游戏），后续官方更新均可自动重新适配。"
+            }
+
+            Surface(
+                color = statusContainerColor,
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = statusLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = statusContentColor,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (privReady && !busy) {
+                        IconButton(
+                            onClick = { controller.refreshSpeedEngineStatusAsync() },
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "刷新极速引擎状态",
+                                tint = statusContentColor,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (isFullFramework) {
+                FilledTonalButton(
+                    onClick = onOpenMods,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Icon(Icons.Rounded.Extension, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("前往模组页管理星枢核心框架")
+                }
+            } else {
+                // Target multiplier readout + slider
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = if (isActive) "实时倍速" else "预设倍速",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = if (!isActive && isPatched) "$scaleLabel（已暂停）" else scaleLabel,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+
+                    Slider(
+                        value = sliderValue,
+                        onValueChange = { raw ->
+                            sliderValue = ((raw * 2f).roundToInt() / 2f).coerceIn(1.0f, 10.0f)
+                        },
+                        onValueChangeFinished = {
+                            val snapped = ((sliderValue * 2f).roundToInt() / 2f).coerceIn(1.0f, 10.0f)
+                            sliderValue = snapped
+                            controller.updateSpeedEnginePreferences(snapped, speed.protectThinking)
+                        },
+                        valueRange = 1.0f..10.0f,
+                        steps = 17,
+                        enabled = !busy,
+                    )
+
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(vertical = 2.dp),
+                    ) {
+                        items(presets) { preset ->
+                            val selectedPreset = kotlin.math.abs(sliderValue - preset) < 0.05f
+                            FilterChip(
+                                selected = selectedPreset,
+                                onClick = {
+                                    sliderValue = preset
+                                    controller.updateSpeedEnginePreferences(preset, speed.protectThinking)
+                                },
+                                enabled = !busy,
+                                label = {
+                                    Text(
+                                        text = String.format(Locale.US, "%.1fx", preset),
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = if (selectedPreset) FontWeight.Bold else FontWeight.Medium,
+                                        ),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+                // Real-clock protection toggle
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "思考时间与房主倒计时原速保护",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "高倍速下选人、出牌与房间保活维持真实墙钟，防止超时踢房",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = speed.protectThinking,
+                        onCheckedChange = { checked ->
+                            controller.updateSpeedEnginePreferences(sliderValue, checked)
+                        },
+                        enabled = !busy,
+                    )
+                }
+
+                if (!privReady) {
+                    FilledTonalButton(
+                        onClick = { controller.showConnectSheet = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.Usb, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("连接授权后开启极速引擎")
+                    }
+                } else if (isPatched) {
+                    OutlinedButton(
+                        onClick = { controller.restoreSpeedEngineVanilla() },
+                        enabled = !busy && !speed.gameRunning,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (speed.gameRunning) "请先退出游戏后再还原纯净原版" else "卸载极速引擎并还原纯净原版")
+                    }
+                }
+            }
+
+            if (speed.notice.isNotEmpty()) {
+                Text(
+                    text = speed.notice,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
             }
         }
     }

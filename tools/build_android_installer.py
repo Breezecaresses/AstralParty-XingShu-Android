@@ -46,13 +46,26 @@ def main():
     p.add_argument('--gradle',default='gradle')
     p.add_argument('--sdk',type=Path,default=Path(os.environ.get('ANDROID_HOME','C:/Android/sdk')))
     p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--speed-micro',type=Path,default=None,help='Path to compiled XingShu.SpeedMicro.dll (embedded as assets/speed-micro.bin)')
     p.add_argument('--previous-manifest',type=Path,action='append',default=[],help='Additional intact local candidate for this exact game baseline')
     p.add_argument('--build-dir',type=Path,help='Optional empty ASCII-only build directory (Windows AIDL limitation)')
+    p.add_argument('--offline',action='store_true',help='Pass --offline to Gradle to avoid slow network checks')
     a=p.parse_args()
     m=json.loads(a.manifest.read_text('utf8'))
     candidate_url=resolve_https_url(a.candidate_url,m.get('runtimeVersion',''),'candidate.__data','--candidate-url')
     vanilla_url=resolve_https_url(a.vanilla_url,m.get('runtimeVersion',''),'vanilla.__data','--vanilla-url')
     patch=Path(m['candidate'])
+    speed_micro = a.speed_micro
+    if speed_micro is None:
+        default_micro = ROOT.parent / '星枢源码/XingShu-Dev/build/speed-micro/XingShu.SpeedMicro.dll'
+        if default_micro.is_file():
+            speed_micro = default_micro
+    if speed_micro is None or not speed_micro.is_file():
+        raise RuntimeError(f'Missing compiled XingShu.SpeedMicro.dll (pass --speed-micro): {speed_micro}')
+    speed_micro_bytes = speed_micro.read_bytes()
+    if len(speed_micro_bytes) < 2048 or len(speed_micro_bytes) > 256 * 1024 or speed_micro_bytes[:2] != b'MZ':
+        raise RuntimeError(f'Invalid XingShu.SpeedMicro.dll payload: {speed_micro} ({len(speed_micro_bytes)} bytes)')
+    speed_micro_sha = hashlib.sha256(speed_micro_bytes).hexdigest()
     assert m['package']=='com.feimo.astralparty' and m['appVersion']=='3.3.0'
     validate_baseline_manifest(m)
     assert sha(patch)==m['candidateSha256'] and sha(a.vanilla)==m['originalSha256']
@@ -72,6 +85,8 @@ def main():
     shutil.copytree(source,project,dirs_exist_ok=True,ignore=shutil.ignore_patterns('build','.gradle','local.properties'))
     generated=project/'app/build/generated/payload'
     java=generated/'java/app/xingshu/installer/PayloadSpec.java'; java.parent.mkdir(parents=True,exist_ok=True)
+    speed_asset=generated/'assets/speed-micro.bin'; speed_asset.parent.mkdir(parents=True,exist_ok=True)
+    speed_asset.write_bytes(speed_micro_bytes)
     # Accept only verified payloads for this exact resource baseline.
     known=previous_hashes(m,a.previous_manifest)
     if not re.fullmatch('[a-f0-9]{64}',m.get('catalogSha256','')): raise RuntimeError('Missing audited official catalog hash')
@@ -83,10 +98,12 @@ def main():
         'CATALOG':m['catalogSha256'],
         'CANDIDATE_URL':candidate_url,
         'VANILLA_URL':vanilla_url,
+        'SPEED_MICRO_SHA256':speed_micro_sha,
     }
     sizes={
         'CANDIDATE_SIZE':patch.stat().st_size,
         'VANILLA_SIZE':a.vanilla.stat().st_size,
+        'SPEED_MICRO_SIZE':len(speed_micro_bytes),
     }
     java.write_text(
         'package app.xingshu.installer;\nfinal class PayloadSpec {\n'
@@ -97,7 +114,10 @@ def main():
     )
     env=os.environ.copy(); env['ANDROID_HOME']=str(a.sdk)
     print('Build directory:',project,flush=True)
-    subprocess.run([a.gradle,'--no-daemon','--console=plain','testReleaseUnitTest','assembleRelease'],cwd=project,env=env,check=True)
+    gradle_cmd=[a.gradle,'--no-daemon','--console=plain']
+    if a.offline: gradle_cmd.append('--offline')
+    gradle_cmd+=['testReleaseUnitTest','assembleRelease']
+    subprocess.run(gradle_cmd,cwd=project,env=env,check=True)
     unsigned=project/'app/build/outputs/apk/release/app-release-unsigned.apk'
     signing=Path(os.environ['LOCALAPPDATA'])/'XingShu/Signing'; signing.mkdir(parents=True,exist_ok=True)
     key=signing/'android-installer.jks'; secret=signing/'android-installer.password'
