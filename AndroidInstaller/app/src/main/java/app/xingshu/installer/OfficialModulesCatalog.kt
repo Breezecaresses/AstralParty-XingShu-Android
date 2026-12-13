@@ -43,6 +43,7 @@ object OfficialModulesCatalog {
         OfficialModule("credit-guard", "信誉分与车队", "房间与局内实时显示星枢社区信誉分与拔线率，支持点赞、拉黑、高信誉密码开房与自动跟房", "对局信息"),
         OfficialModule("lazy-helper", "懒人助手", "大厅空闲时按账号独立开关自动买每日免费/星币商品，并领取日常周常、通行证、邮件与非自选随机箱", "快捷与娱乐"),
         OfficialModule("hand-organizer", "手牌整理", "原生手牌筛选（全部/效果/战斗/可出）、6 维防误合合并与数量角标（×N）、视觉分类/费用排序与双皮肤悬浮栏（灵感致谢原作者 一路走来 / Glyceryl6）", "操作与画面"),
+        OfficialModule("action-assist", "行动辅助", "使用遥控骰子或选点数技能时，在点数上方按岔路方向分色预览落点地块、移速修正真实步数、路线筛选胶囊栏与棋盘实时路线高亮", "战术推演"),
         NATIVE_ANTI_CENSOR_MODULE,
     )
 
