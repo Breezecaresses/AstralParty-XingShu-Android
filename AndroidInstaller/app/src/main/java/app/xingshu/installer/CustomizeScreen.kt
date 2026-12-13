@@ -660,7 +660,13 @@ private fun ModPackBridgeSection(
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "当前渠道外部包：${externalMods.size} 项（已装入 modimg 贴图 ${controller.totalModPngCount} 张）",
+                        text = buildString {
+                            append("当前渠道外部包：${externalMods.size} 项（贴图 ${controller.totalModPngCount} 张")
+                            if (controller.totalModBundleCount > 0) {
+                                append(" · 资源包 ${controller.totalModBundleCount} 个")
+                            }
+                            append("）")
+                        },
                         style = MaterialTheme.typography.labelLarge,
                     )
                     if (matchedMods.isNotEmpty()) {

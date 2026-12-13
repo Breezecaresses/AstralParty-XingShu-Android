@@ -85,8 +85,11 @@ data class InstalledModEntry(
     val installKind: String,
     val declaredCount: Int,
     val presentCount: Int,
+    val modImgCount: Int = 0,
+    val bundleCount: Int = 0,
 ) {
     fun isXspkgModule(): Boolean = installKind.equals("xspkg", ignoreCase = true)
+    fun isBundleMod(): Boolean = installKind.equals("bundle_mod", ignoreCase = true) || bundleCount > 0
 }
 
 data class RuntimeProgressState(
@@ -274,6 +277,7 @@ internal class AppController(private val activity: Activity) {
     val installedMods = mutableStateListOf<InstalledModEntry>()
     var activeModuleCount by mutableIntStateOf(0)
     var totalModPngCount by mutableIntStateOf(0)
+    var totalModBundleCount by mutableIntStateOf(0)
 
     // Workshop & Mods sub-tab state
     val workshopMods = mutableStateListOf<AndroidWorkshopClient.WorkshopMod>()
@@ -1769,7 +1773,14 @@ internal class AppController(private val activity: Activity) {
                     if (disposed) return@runOnUiThread
                     applyListedMods(listJson)
                     if (parsed["ok"] == true) {
-                        toast("已卸载 Mod：${entry.name.ifEmpty { entry.id }}")
+                        val restored = MiniJson.longField(parsed, "restoredBundles", 0L)
+                        val missing = MiniJson.longField(parsed, "missingBackups", 0L)
+                        val suffix = when {
+                            restored > 0L -> "（已无损还原 $restored 个原版资源包）"
+                            missing > 0L -> "（未找到部分原版备份，如资源未恢复可在游戏内点击资源修复）"
+                            else -> ""
+                        }
+                        toast("已卸载 Mod：${entry.name.ifEmpty { entry.id }}$suffix")
                     } else {
                         toast(MiniJson.stringField(parsed, "error").ifEmpty { "卸载 Mod 失败" })
                     }
@@ -1992,7 +2003,16 @@ internal class AppController(private val activity: Activity) {
                     if (parsed["ok"] == true) {
                         modsSubTab = "local"
                         val fileCount = MiniJson.longField(parsed, "fileCount", 0L)
-                        toast("本地 Mod 导入成功：$cleanName（写入 $fileCount 个文件）")
+                        val bundleCount = MiniJson.longField(parsed, "bundleCount", 0L)
+                        val modImgCount = MiniJson.longField(parsed, "modImgCount", 0L)
+                        val detail = if (bundleCount > 0L && modImgCount > 0L) {
+                            "写入 $modImgCount 张立绘 + $bundleCount 个资源包"
+                        } else if (bundleCount > 0L) {
+                            "替换 $bundleCount 个游戏资源包，已自动备份原版"
+                        } else {
+                            "写入 $fileCount 个文件"
+                        }
+                        toast("本地 Mod 导入成功：$cleanName（$detail）")
                     } else {
                         toast(MiniJson.stringField(parsed, "error").ifEmpty { "导入失败" })
                     }
@@ -2416,12 +2436,11 @@ internal class AppController(private val activity: Activity) {
     fun hasWorkshopModUpdate(mod: AndroidWorkshopClient.WorkshopMod): Boolean {
         if (!mod.androidInstallable || mod.isXspkgModule()) return false
         val installed = findInstalledWorkshopMod(mod) ?: return false
-        return AndroidWorkshopClient.hasModUpdate(
+        return AndroidWorkshopClient.hasModUpdateForMod(
             installed.version,
             installed.sha256,
-            mod.version,
-            mod.sha256,
-            installed.isXspkgModule() || mod.isXspkgModule(),
+            mod,
+            installed.isXspkgModule(),
         )
     }
 
@@ -2473,7 +2492,11 @@ internal class AppController(private val activity: Activity) {
                 activity.runOnUiThread {
                     modProgress = ModProgressState(
                         mod.id, mod.sizeBytes, mod.sizeBytes, 0L,
-                        if (mod.isXspkgModule()) "正在写入并启用官方模块…" else "正在解压写入游戏 modimg/…",
+                        when {
+                            mod.isXspkgModule() -> "正在写入并启用官方模块…"
+                            mod.isBundleMod() -> "正在校验并原位写入资源包（自动备份原版）…"
+                            else -> "正在解压写入游戏 modimg/…"
+                        },
                     )
                 }
 
@@ -4296,6 +4319,7 @@ internal class AppController(private val activity: Activity) {
             }
             activeModuleCount = MiniJson.longField(root, "activeModuleCount", 0L).toInt()
             totalModPngCount = MiniJson.longField(root, "totalPngCount", 0L).toInt()
+            totalModBundleCount = MiniJson.longField(root, "totalBundleCount", 0L).toInt()
 
             val rawMods = root["mods"] as? List<*>
             val parsed = mutableListOf<InstalledModEntry>()
@@ -4315,6 +4339,8 @@ internal class AppController(private val activity: Activity) {
                             installKind = MiniJson.stringField(m, "installKind"),
                             declaredCount = MiniJson.longField(m, "declaredCount", 0L).toInt(),
                             presentCount = MiniJson.longField(m, "presentCount", 0L).toInt(),
+                            modImgCount = MiniJson.longField(m, "modImgCount", 0L).toInt(),
+                            bundleCount = MiniJson.longField(m, "bundleCount", 0L).toInt(),
                         )
                     )
                 }

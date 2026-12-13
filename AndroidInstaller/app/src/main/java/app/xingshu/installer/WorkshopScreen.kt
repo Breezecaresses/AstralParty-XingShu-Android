@@ -387,17 +387,33 @@ internal fun WorkshopScreen(controller: AppController) {
         val detailInstalled = controller.findInstalledWorkshopMod(detailMod)
         val detailIsInstalled = detailInstalled != null ||
             (detailMod.isXspkgModule() && controller.officialModuleStates.containsKey(detailMod.id))
+        val versionOpts = detailMod.androidVersions
+        var selectedOpt by remember(detailMod.id, detailMod.sha256) {
+            mutableStateOf(
+                if (versionOpts.isNotEmpty()) {
+                    versionOpts.firstOrNull { detailInstalled != null && it.sha256.equals(detailInstalled.sha256, ignoreCase = true) }
+                        ?: versionOpts.first()
+                } else null
+            )
+        }
+        val activeDetailMod = remember(detailMod, selectedOpt) {
+            if (selectedOpt != null) detailMod.withSelectedVersion(selectedOpt) else detailMod
+        }
         val detailHasUpdate = controller.hasWorkshopModUpdate(detailMod)
+        val switchingVersion = detailIsInstalled && !detailHasUpdate && detailInstalled != null
+            && activeDetailMod.sha256.isNotEmpty()
+            && detailInstalled.sha256.isNotEmpty()
+            && !detailInstalled.sha256.equals(activeDetailMod.sha256, ignoreCase = true)
         AlertDialog(
             onDismissRequest = { controller.workshopDetailMod = null },
             modifier = Modifier.widthIn(max = 680.dp),
-            title = { Text(detailMod.name) },
+            title = { Text(activeDetailMod.name) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("作者：${detailMod.author} · 版本：v${detailMod.version} · ${detailMod.downloads} 次下载")
+                    Text("作者：${activeDetailMod.author} · 版本：v${activeDetailMod.version} · ${activeDetailMod.downloads} 次下载")
                     if (detailHasUpdate && detailInstalled != null) {
                         val oldVer = if (detailInstalled.version.isNotBlank()) "v${detailInstalled.version}" else "旧版"
                         Surface(
@@ -405,33 +421,64 @@ internal fun WorkshopScreen(controller: AppController) {
                             shape = RoundedCornerShape(10.dp),
                         ) {
                             Text(
-                                text = "检测到新版本：当前已装 $oldVer -> 最新 v${detailMod.version}",
+                                text = "检测到新版本：当前已装 $oldVer -> 最新 v${activeDetailMod.version}",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             )
                         }
                     }
+                    if (versionOpts.size > 1) {
+                        Text(
+                            text = "选择手机端版本方案",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            versionOpts.forEach { opt ->
+                                val isSel = selectedOpt?.versionId == opt.versionId && selectedOpt?.sha256 == opt.sha256
+                                val isInstThis = detailInstalled != null && detailInstalled.sha256.equals(opt.sha256, ignoreCase = true)
+                                FilterChip(
+                                    selected = isSel,
+                                    onClick = { selectedOpt = opt },
+                                    label = {
+                                        Text(
+                                            buildString {
+                                                append(opt.displayChipLabel())
+                                                if (opt.sizeBytes > 0L) {
+                                                    append(" · ${PayloadDownloadManager.formatBytes(opt.sizeBytes)}")
+                                                }
+                                                if (isInstThis) append("（已装）")
+                                            },
+                                            maxLines = 1,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
                     Text(
                         buildString {
                             append("适用：")
                             append(
-                                if (detailMod.androidInstallable) detailMod.platformLabel.ifEmpty { "手机端 (PE)" }
+                                if (activeDetailMod.androidInstallable) activeDetailMod.platformLabel.ifEmpty { "手机端 (PE)" }
                                 else "仅 PC 端（请在电脑端星枢或网页工坊下载）"
                             )
-                            if (detailMod.sizeBytes > 0L) {
-                                append(" · 体积：${PayloadDownloadManager.formatBytes(detailMod.sizeBytes)}")
+                            if (activeDetailMod.sizeBytes > 0L) {
+                                append(" · 体积：${PayloadDownloadManager.formatBytes(activeDetailMod.sizeBytes)}")
                             }
                         }
                     )
-                    if (detailMod.targetInfo.isNotBlank()) {
-                        Text("目标路径：${detailMod.targetInfo}", style = MaterialTheme.typography.bodySmall)
+                    if (activeDetailMod.targetInfo.isNotBlank()) {
+                        Text("目标路径：${activeDetailMod.targetInfo}", style = MaterialTheme.typography.bodySmall)
                     }
-                    if (detailMod.description.isNotBlank()) {
-                        Text(detailMod.description, style = MaterialTheme.typography.bodySmall)
+                    if (activeDetailMod.description.isNotBlank()) {
+                        Text(activeDetailMod.description, style = MaterialTheme.typography.bodySmall)
                     }
-                    if (detailMod.notes.isNotBlank()) {
-                        Text("更新说明：${detailMod.notes}", style = MaterialTheme.typography.bodySmall)
+                    if (activeDetailMod.notes.isNotBlank()) {
+                        Text("更新说明：${activeDetailMod.notes}", style = MaterialTheme.typography.bodySmall)
                     }
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                     Text(
@@ -447,17 +494,18 @@ internal fun WorkshopScreen(controller: AppController) {
                 }
             },
             confirmButton = {
-                if (detailMod.androidInstallable) {
+                if (activeDetailMod.androidInstallable) {
                     Button(
                         onClick = {
                             controller.workshopDetailMod = null
-                            controller.pendingWorkshopPromptMod = detailMod
+                            controller.pendingWorkshopPromptMod = activeDetailMod
                         },
                         enabled = !controller.modTaskBusy && !controller.busy,
                     ) {
                         Text(
                             when {
                                 detailHasUpdate -> "更新"
+                                switchingVersion -> "切换版本"
                                 detailIsInstalled -> "重新安装"
                                 else -> "下载并安装"
                             }
@@ -493,6 +541,10 @@ internal fun WorkshopScreen(controller: AppController) {
             text = {
                 Text(
                     when {
+                        promptMod.isBundleMod() -> {
+                            val verHint = if (promptMod.versionTitle.isNotBlank()) "（${promptMod.versionTitle}）" else ""
+                            "将下载并通过 SHA-256 校验$verHint，先自动备份游戏原版资源，再原位写入模型/动画与立绘文件；安装前请先彻底退出游戏，随时可在「模组」页一键卸载并无损还原原版。"
+                        }
                         promptHasUpdate && promptInstalled != null -> {
                             val oldVer = if (promptInstalled.version.isNotBlank()) "v${promptInstalled.version}" else "旧版"
                             "检测到工坊新版本（$oldVer -> v${promptMod.version}）。将下载并通过 SHA-256 校验后覆盖更新目标渠道 modimg/ 目录；可随时在「模组」页一键卸载。"

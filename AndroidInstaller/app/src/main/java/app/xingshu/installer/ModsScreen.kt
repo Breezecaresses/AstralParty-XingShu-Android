@@ -311,7 +311,12 @@ internal fun ModsScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "外部包 ${controller.installedMods.size} 项 · 贴图 ${controller.totalModPngCount} 张",
+                                text = buildString {
+                                    append("外部包 ${controller.installedMods.size} 项 · 贴图 ${controller.totalModPngCount} 张")
+                                    if (controller.totalModBundleCount > 0) {
+                                        append(" · 资源包 ${controller.totalModBundleCount} 个")
+                                    }
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.86f),
                                 maxLines = 1,
@@ -562,7 +567,13 @@ internal fun ModsScreen(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        text = "当前 modimg 贴图 ${controller.totalModPngCount} 张 · 已安装外部包 ${controller.installedMods.size} 项",
+                        text = buildString {
+                            append("当前 modimg 贴图 ${controller.totalModPngCount} 张")
+                            if (controller.totalModBundleCount > 0) {
+                                append(" · 已替换资源包 ${controller.totalModBundleCount} 个")
+                            }
+                            append(" · 已安装外部包 ${controller.installedMods.size} 项")
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -586,7 +597,7 @@ internal fun ModsScreen(
                     ),
                 ) {
                     Text(
-                        text = "暂无已安装的社区贴图包或本地导入 Mod；可从「工坊」下载或点击上方「导入本地包」选择 .zip / .xspkg 文件。",
+                        text = "暂无已安装的社区模组或本地导入 Mod；可从「工坊」下载或点击上方「导入本地包」选择 .zip（支持 modimg 立绘包与安卓 AssetBundles 模型/动画整合包）或 .xspkg 文件。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp),
@@ -768,8 +779,16 @@ private fun InstalledModCard(
                         }
                     }
                 }
+                val kindLabel = when {
+                    entry.isXspkgModule() -> "优化模块 (.xspkg)"
+                    entry.isBundleMod() && entry.modImgCount > 0 ->
+                        "全量整合包 (${entry.modImgCount} 立绘 · ${entry.bundleCount} 资源包)"
+                    entry.isBundleMod() ->
+                        "模型/动画包 (${entry.bundleCount} 资源包)"
+                    else -> "贴图包 (modimg)"
+                }
                 Text(
-                    text = "${if (entry.isXspkgModule()) "优化模块 (.xspkg)" else "贴图包 (modimg)"} · v${entry.version} · 文件 ${entry.presentCount}/${maxOf(1, entry.declaredCount)}",
+                    text = "$kindLabel · v${entry.version} · 文件 ${entry.presentCount}/${maxOf(1, entry.declaredCount)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

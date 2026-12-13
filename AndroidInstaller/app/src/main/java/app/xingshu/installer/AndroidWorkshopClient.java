@@ -25,6 +25,57 @@ final class AndroidWorkshopClient {
     private static final int MAX_API_BYTES = 4 * 1024 * 1024;
     private static final int MAX_CANDIDATES = 48;
 
+    static final class WorkshopVersionOption {
+        final String versionId;
+        final String version;
+        final String title;
+        final String fileName;
+        final long sizeBytes;
+        final String sha256;
+        final String downloadUrl;
+        final String platformLabel;
+        final String installKind;
+        final String notes;
+
+        WorkshopVersionOption(
+                String versionId,
+                String version,
+                String title,
+                String fileName,
+                long sizeBytes,
+                String sha256,
+                String downloadUrl,
+                String platformLabel,
+                String installKind,
+                String notes) {
+            this.versionId = versionId == null ? "" : versionId;
+            this.version = version == null ? "" : version;
+            this.title = title == null ? "" : title;
+            this.fileName = fileName == null ? "" : fileName;
+            this.sizeBytes = sizeBytes;
+            this.sha256 = sha256 == null ? "" : sha256.toLowerCase(Locale.ROOT);
+            this.downloadUrl = downloadUrl == null ? "" : downloadUrl;
+            this.platformLabel = platformLabel == null || platformLabel.isEmpty() ? "手机端 (PE)" : platformLabel;
+            this.installKind = installKind == null ? "" : installKind;
+            this.notes = notes == null ? "" : notes;
+        }
+
+        boolean isBundleMod() {
+            return "bundle_mod".equalsIgnoreCase(installKind);
+        }
+
+        boolean isXspkgModule() {
+            return "xspkg".equalsIgnoreCase(installKind);
+        }
+
+        String displayChipLabel() {
+            if (!title.isEmpty()) return title;
+            if (isBundleMod()) return "PE 全量版";
+            if (isXspkgModule()) return "官方模块 (.xspkg)";
+            return "PE 轻量立绘版";
+        }
+    }
+
     static final class WorkshopMod {
         final String id;
         final String slug;
@@ -49,6 +100,7 @@ final class AndroidWorkshopClient {
         final boolean androidInstallable;
         final List<PlatformAccountClient.ReactionEntry> reactions;
         final int reactionTotal;
+        final List<WorkshopVersionOption> androidVersions;
 
         WorkshopMod(
                 String id,
@@ -155,6 +207,37 @@ final class AndroidWorkshopClient {
                 boolean androidInstallable,
                 List<PlatformAccountClient.ReactionEntry> reactions,
                 int reactionTotal) {
+            this(id, slug, name, author, category, categoryLabel, description,
+                    versionId, version, versionTitle, fileName, sizeBytes, sha256,
+                    downloadUrl, platformLabel, installKind, targetInfo, notes, downloads, previewUrl,
+                    androidInstallable, reactions, reactionTotal, null);
+        }
+
+        WorkshopMod(
+                String id,
+                String slug,
+                String name,
+                String author,
+                String category,
+                String categoryLabel,
+                String description,
+                String versionId,
+                String version,
+                String versionTitle,
+                String fileName,
+                long sizeBytes,
+                String sha256,
+                String downloadUrl,
+                String platformLabel,
+                String installKind,
+                String targetInfo,
+                String notes,
+                long downloads,
+                String previewUrl,
+                boolean androidInstallable,
+                List<PlatformAccountClient.ReactionEntry> reactions,
+                int reactionTotal,
+                List<WorkshopVersionOption> androidVersions) {
             this.id = id == null ? "" : id;
             this.slug = slug == null ? "" : slug;
             this.name = name == null ? "" : name;
@@ -178,6 +261,16 @@ final class AndroidWorkshopClient {
             this.androidInstallable = androidInstallable;
             this.reactions = reactions == null ? Collections.emptyList() : reactions;
             this.reactionTotal = Math.max(0, reactionTotal);
+            if (androidVersions != null && !androidVersions.isEmpty()) {
+                this.androidVersions = Collections.unmodifiableList(new ArrayList<>(androidVersions));
+            } else if (androidInstallable && !this.downloadUrl.isEmpty()) {
+                this.androidVersions = Collections.singletonList(new WorkshopVersionOption(
+                        this.versionId, this.version, this.versionTitle, this.fileName,
+                        this.sizeBytes, this.sha256, this.downloadUrl, this.platformLabel,
+                        this.installKind, this.notes));
+            } else {
+                this.androidVersions = Collections.emptyList();
+            }
         }
 
         WorkshopMod withReactions(List<PlatformAccountClient.ReactionEntry> nextReactions, int nextTotal) {
@@ -185,7 +278,7 @@ final class AndroidWorkshopClient {
                     id, slug, name, author, category, categoryLabel, description,
                     versionId, version, versionTitle, fileName, sizeBytes, sha256,
                     downloadUrl, platformLabel, installKind, targetInfo, notes,
-                    downloads, previewUrl, androidInstallable, nextReactions, nextTotal);
+                    downloads, previewUrl, androidInstallable, nextReactions, nextTotal, androidVersions);
         }
 
         WorkshopMod withDownloads(long nextDownloads) {
@@ -193,11 +286,25 @@ final class AndroidWorkshopClient {
                     id, slug, name, author, category, categoryLabel, description,
                     versionId, version, versionTitle, fileName, sizeBytes, sha256,
                     downloadUrl, platformLabel, installKind, targetInfo, notes,
-                    Math.max(0L, nextDownloads), previewUrl, androidInstallable, reactions, reactionTotal);
+                    Math.max(0L, nextDownloads), previewUrl, androidInstallable, reactions, reactionTotal, androidVersions);
+        }
+
+        WorkshopMod withSelectedVersion(WorkshopVersionOption opt) {
+            if (opt == null) return this;
+            return new WorkshopMod(
+                    id, slug, name, author, category, categoryLabel, description,
+                    opt.versionId, opt.version, opt.title, opt.fileName, opt.sizeBytes, opt.sha256,
+                    opt.downloadUrl, opt.platformLabel, opt.installKind, targetInfo,
+                    opt.notes.isEmpty() ? notes : opt.notes,
+                    downloads, previewUrl, true, reactions, reactionTotal, androidVersions);
         }
 
         boolean isXspkgModule() {
             return "xspkg".equalsIgnoreCase(installKind);
+        }
+
+        boolean isBundleMod() {
+            return "bundle_mod".equalsIgnoreCase(installKind);
         }
 
         String webDetailUrl() {
@@ -427,32 +534,21 @@ final class AndroidWorkshopClient {
         String targetInfo = MiniJson.stringField(item, "targetInfo");
         String previewUrl = extractPreviewUrl(item);
 
-        Map<String, Object> chosenVersion = selectBestAndroidVersion(item.get("versions"));
-        if (chosenVersion != null) {
-            String dlUrl = resolveOfficialWorkshopUrl(MiniJson.stringField(chosenVersion, "downloadUrl"));
-            String sha = MiniJson.stringField(chosenVersion, "sha256");
-            long size = MiniJson.longField(chosenVersion, "sizeBytes", 0L);
-            if (dlUrl == null || !PayloadDownloadManager.isValidSha256(sha) || size <= 0L) {
-                return null;
-            }
-            String vId = MiniJson.stringField(chosenVersion, "id");
-            String ver = MiniJson.stringField(chosenVersion, "version");
-            String vTitle = MiniJson.stringField(chosenVersion, "title");
-            String fileName = MiniJson.stringField(chosenVersion, "fileName");
-            String pLabel = MiniJson.stringField(chosenVersion, "platformLabel");
-            String iKind = MiniJson.stringField(chosenVersion, "installKind");
-            String notes = MiniJson.stringField(chosenVersion, "notes");
+        List<WorkshopVersionOption> androidOpts = collectAndroidVersionOptions(item.get("versions"));
+        if (!androidOpts.isEmpty()) {
+            WorkshopVersionOption chosen = androidOpts.get(0);
             long totalDownloads = MiniJson.longField(item, "downloads", 0L);
             long versionSum = sumVersionDownloads(item.get("versions"));
-            long chosenDownloads = MiniJson.longField(chosenVersion, "downloads", 0L);
-            long dlCount = Math.max(totalDownloads, Math.max(versionSum, chosenDownloads));
+            long dlCount = Math.max(totalDownloads, versionSum);
             return new WorkshopMod(
                     id, slug, name, author, category, categoryLabel, description,
-                    vId, ver, vTitle, fileName, size, sha, dlUrl,
-                    pLabel.isEmpty() ? "手机端 (PE)" : pLabel,
-                    iKind, targetInfo, notes, dlCount, previewUrl, true,
+                    chosen.versionId, chosen.version, chosen.title, chosen.fileName,
+                    chosen.sizeBytes, chosen.sha256, chosen.downloadUrl,
+                    chosen.platformLabel, chosen.installKind, targetInfo, chosen.notes,
+                    dlCount, previewUrl, true,
                     PlatformAccountClient.parseReactionList(item.get("reactions")),
-                    (int) MiniJson.longField(item, "reactionTotal", 0L));
+                    (int) MiniJson.longField(item, "reactionTotal", 0L),
+                    androidOpts);
         }
 
         if (containsString(item.get("platforms"), "ANDROID_CN")
@@ -535,10 +631,32 @@ final class AndroidWorkshopClient {
         return !versionsEquivalent(instVer, remVer);
     }
 
+    static boolean hasModUpdateForMod(
+            String installedVersion,
+            String installedSha256,
+            WorkshopMod mod,
+            boolean installedIsXspkg) {
+        if (mod == null || !mod.androidInstallable || installedIsXspkg || mod.isXspkgModule()) {
+            return false;
+        }
+        String instSha = installedSha256 == null ? "" : installedSha256.trim().toLowerCase(Locale.ROOT);
+        if (PayloadDownloadManager.isValidSha256(instSha) && !mod.androidVersions.isEmpty()) {
+            for (WorkshopVersionOption opt : mod.androidVersions) {
+                if (instSha.equals(opt.sha256)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return hasModUpdate(installedVersion, installedSha256, mod.version, mod.sha256, false);
+    }
+
     @SuppressWarnings("unchecked")
-    private static Map<String, Object> selectBestAndroidVersion(Object rawVersions) {
-        if (!(rawVersions instanceof List<?>)) return null;
-        Map<String, Object> fallbackPe = null;
+    private static List<WorkshopVersionOption> collectAndroidVersionOptions(Object rawVersions) {
+        if (!(rawVersions instanceof List<?>)) return Collections.emptyList();
+        List<WorkshopVersionOption> fullBundleOpts = new ArrayList<>();
+        List<WorkshopVersionOption> androidOtherOpts = new ArrayList<>();
+        List<WorkshopVersionOption> fallbackPeOpts = new ArrayList<>();
         for (Object obj : (List<?>) rawVersions) {
             if (!(obj instanceof Map<?, ?>)) continue;
             Map<String, Object> ver = (Map<String, Object>) obj;
@@ -547,14 +665,46 @@ final class AndroidWorkshopClient {
             String platLabel = MiniJson.stringField(ver, "platformLabel");
             String title = MiniJson.stringField(ver, "title");
             boolean labelPe = containsPeHint(platLabel) || containsPeHint(title);
-            if (hasAndroid) {
-                return ver;
+            boolean isPeCandidate = hasAndroid
+                || "modimg".equalsIgnoreCase(installKind)
+                || "xspkg".equalsIgnoreCase(installKind)
+                || (labelPe && "bundle_mod".equalsIgnoreCase(installKind))
+                || labelPe;
+            if (!isPeCandidate) continue;
+
+            String dlUrl = resolveOfficialWorkshopUrl(MiniJson.stringField(ver, "downloadUrl"));
+            String sha = MiniJson.stringField(ver, "sha256");
+            long size = MiniJson.longField(ver, "sizeBytes", 0L);
+            if (dlUrl == null || !PayloadDownloadManager.isValidSha256(sha) || size <= 0L) {
+                continue;
             }
-            if (fallbackPe == null && ("modimg".equalsIgnoreCase(installKind) || "xspkg".equalsIgnoreCase(installKind) || labelPe)) {
-                fallbackPe = ver;
+            WorkshopVersionOption opt = new WorkshopVersionOption(
+                    MiniJson.stringField(ver, "id"),
+                    MiniJson.stringField(ver, "version"),
+                    title,
+                    MiniJson.stringField(ver, "fileName"),
+                    size,
+                    sha,
+                    dlUrl,
+                    platLabel.isEmpty() ? "手机端 (PE)" : platLabel,
+                    installKind,
+                    MiniJson.stringField(ver, "notes"));
+            if (hasAndroid && opt.isBundleMod()) {
+                fullBundleOpts.add(opt);
+            } else if (hasAndroid) {
+                androidOtherOpts.add(opt);
+            } else {
+                fallbackPeOpts.add(opt);
             }
         }
-        return fallbackPe;
+        List<WorkshopVersionOption> merged = new ArrayList<>(
+                fullBundleOpts.size() + androidOtherOpts.size() + fallbackPeOpts.size());
+        merged.addAll(fullBundleOpts);
+        merged.addAll(androidOtherOpts);
+        if (merged.isEmpty()) {
+            merged.addAll(fallbackPeOpts);
+        }
+        return merged;
     }
 
     private static boolean isAndroidCandidateMap(Map<String, Object> item) {

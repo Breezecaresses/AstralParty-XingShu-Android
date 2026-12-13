@@ -767,10 +767,12 @@ final class InstallerEngine {
     }
 
     private static final int MAX_MOD_ENTRIES = 4000;
-    private static final long MAX_MOD_UNPACKED_BYTES = 2L * 1024L * 1024L * 1024L;
+    private static final long MAX_MOD_UNPACKED_BYTES = 1024L * 1024L * 1024L;
+    private static final long MAX_SINGLE_MOD_BUNDLE_BYTES = 256L * 1024L * 1024L;
     private static final Pattern XSPKG_MODULE_TARGET_PATTERN = Pattern.compile(
         "^xingshu/plugins/xingshu\\.launcher\\.[a-z0-9-]{1,64}\\.module$"
     );
+    private static final Pattern HEX32_PATTERN = Pattern.compile("^[0-9a-fA-F]{32}$");
 
     String installModPack(String packageName, String metaJson, InputStream modZip) {
         File stagedZip = null;
@@ -793,47 +795,7 @@ final class InstallerEngine {
                 }
                 stagedZip = new File(backups, "mod.staging.zip");
                 receive(modZip, stagedZip, expectedSha);
-
-                String requestedKind = MiniJson.stringField(metaMap, "installKind");
-                boolean isXspkg = "xspkg".equalsIgnoreCase(requestedKind) || hasXspkgManifest(stagedZip);
-                String actualKind = isXspkg ? "xspkg" : "modimg";
-
-                List<String> installedFiles;
-                String targetDirDisplay;
-                if (isXspkg) {
-                    installedFiles = installXspkgArchive(stagedZip, filesRoot);
-                    targetDirDisplay = new File(filesRoot, "xingshu/plugins").getAbsolutePath();
-                } else {
-                    File modImgDir = new File(filesRoot, "modimg");
-                    if (!modImgDir.isDirectory() && !modImgDir.mkdirs()) {
-                        throw new IOException("无法创建游戏 modimg 目录：" + modImgDir.getAbsolutePath());
-                    }
-                    installedFiles = extractModPackArchive(stagedZip, modImgDir);
-                    ensureStaticPortraitsModuleEnabled(filesRoot);
-                    targetDirDisplay = modImgDir.getAbsolutePath();
-                }
-
-                File receiptsDir = new File(backups, "mods");
-                if (!receiptsDir.isDirectory() && !receiptsDir.mkdirs()) {
-                    throw new IOException("无法创建模组记录目录");
-                }
-                Map<String, Object> receipt = new LinkedHashMap<>();
-                receipt.put("id", modId);
-                receipt.put("name", MiniJson.stringField(metaMap, "name"));
-                receipt.put("version", MiniJson.stringField(metaMap, "version"));
-                receipt.put("sha256", expectedSha);
-                receipt.put("installKind", actualKind);
-                receipt.put("installedAt", System.currentTimeMillis());
-                receipt.put("files", installedFiles);
-                writeTextFileAtomic(new File(receiptsDir, modId + ".json"), MiniJson.stringify(receipt));
-
-                Map<String, Object> resp = new LinkedHashMap<>();
-                resp.put("ok", Boolean.TRUE);
-                resp.put("modId", modId);
-                resp.put("installKind", actualKind);
-                resp.put("fileCount", installedFiles.size());
-                resp.put("modImgDir", targetDirDisplay);
-                return MiniJson.stringify(resp);
+                return installModPackForRoot(filesRoot, backups, this.activeSpec, running(pkg), metaJson, stagedZip);
             }
         } catch (Exception e) {
             return MiniJson.stringify(Collections.singletonMap("error", friendly(e)));
@@ -842,16 +804,451 @@ final class InstallerEngine {
         }
     }
 
+    static final class ModBundleRecord {
+        final String rel;
+        final String sha256;
+        final long size;
+        final String backupName;
+        final String originalSha256;
+        final boolean existedBefore;
+
+        ModBundleRecord(String rel, String sha256, long size, String backupName, String originalSha256, boolean existedBefore) {
+            this.rel = rel;
+            this.sha256 = sha256;
+            this.size = size;
+            this.backupName = backupName;
+            this.originalSha256 = originalSha256;
+            this.existedBefore = existedBefore;
+        }
+
+        Map<String, Object> toMap() {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("rel", rel);
+            m.put("sha256", sha256);
+            m.put("size", size);
+            m.put("backupName", backupName);
+            m.put("originalSha256", originalSha256);
+            m.put("existedBefore", existedBefore);
+            return m;
+        }
+
+        static ModBundleRecord fromMap(Map<String, Object> m) {
+            if (m == null) return null;
+            String rel = sanitizeAssetBundleEntry(MiniJson.stringField(m, "rel"));
+            if (rel == null) return null;
+            String sha = MiniJson.stringField(m, "sha256").toLowerCase(Locale.ROOT);
+            long sz = MiniJson.longField(m, "size", 0L);
+            String backupName = sanitizeSingleSegmentName(MiniJson.stringField(m, "backupName"));
+            String origSha = MiniJson.stringField(m, "originalSha256").toLowerCase(Locale.ROOT);
+            Object exObj = m.get("existedBefore");
+            boolean existed = exObj == null || Boolean.TRUE.equals(exObj);
+            return new ModBundleRecord(rel, sha, sz, backupName == null ? "" : backupName, origSha, existed);
+        }
+    }
+
+    private static final class StagedBundleItem {
+        final String rel;
+        final File stagedFile;
+        final String sha256;
+        final long size;
+
+        StagedBundleItem(String rel, File stagedFile, String sha256, long size) {
+            this.rel = rel;
+            this.stagedFile = stagedFile;
+            this.sha256 = sha256;
+            this.size = size;
+        }
+    }
+
+    private static final class AppliedBundleRollback {
+        final File target;
+        final File rollbackFile;
+        final boolean existedBeforeWrite;
+        final File newlyCreatedBackup;
+
+        AppliedBundleRollback(File target, File rollbackFile, boolean existedBeforeWrite, File newlyCreatedBackup) {
+            this.target = target;
+            this.rollbackFile = rollbackFile;
+            this.existedBeforeWrite = existedBeforeWrite;
+            this.newlyCreatedBackup = newlyCreatedBackup;
+        }
+    }
+
+    String installModPackForRoot(
+            File filesRoot,
+            File backups,
+            CoreRuntimeSpec spec,
+            boolean gameRunning,
+            String metaJson,
+            File stagedZip) {
+        File stagingDir = null;
+        try {
+            if (filesRoot == null || !filesRoot.isDirectory()) {
+                throw new IOException("未找到该渠道游戏数据目录，请先打开一次游戏后再安装 Mod。");
+            }
+            if (stagedZip == null || !stagedZip.isFile()) {
+                throw new IOException("缺少待安装的 Mod 压缩包");
+            }
+            Map<String, Object> metaMap = MiniJson.parseObject(metaJson);
+            String modId = MiniJson.stringField(metaMap, "id");
+            if (!AndroidWorkshopClient.isSafeModId(modId)) throw new IllegalArgumentException("模组 ID 无效");
+            String expectedSha = MiniJson.stringField(metaMap, "sha256").toLowerCase(Locale.ROOT);
+            if (!PayloadDownloadManager.isValidSha256(expectedSha)) throw new IllegalArgumentException("缺少有效的 Mod SHA-256");
+
+            File receiptsDir = new File(backups, "mods");
+            if (!receiptsDir.isDirectory() && !receiptsDir.mkdirs()) {
+                throw new IOException("无法创建模组记录目录");
+            }
+
+            String requestedKind = MiniJson.stringField(metaMap, "installKind");
+            boolean isXspkg = "xspkg".equalsIgnoreCase(requestedKind) || hasXspkgManifest(stagedZip);
+            if (isXspkg) {
+                List<String> installedFiles = installXspkgArchive(stagedZip, filesRoot);
+                Map<String, Object> receipt = new LinkedHashMap<>();
+                receipt.put("id", modId);
+                receipt.put("name", MiniJson.stringField(metaMap, "name"));
+                receipt.put("version", MiniJson.stringField(metaMap, "version"));
+                receipt.put("sha256", expectedSha);
+                receipt.put("installKind", "xspkg");
+                receipt.put("installedAt", System.currentTimeMillis());
+                receipt.put("files", installedFiles);
+                receipt.put("modImgCount", 0);
+                receipt.put("bundleCount", 0);
+                writeTextFileAtomic(new File(receiptsDir, modId + ".json"), MiniJson.stringify(receipt));
+
+                Map<String, Object> resp = new LinkedHashMap<>();
+                resp.put("ok", Boolean.TRUE);
+                resp.put("modId", modId);
+                resp.put("installKind", "xspkg");
+                resp.put("fileCount", installedFiles.size());
+                resp.put("modImgCount", 0);
+                resp.put("bundleCount", 0);
+                resp.put("modImgDir", new File(filesRoot, "xingshu/plugins").getAbsolutePath());
+                return MiniJson.stringify(resp);
+            }
+
+            // Scan ZIP once for both modimg/*.png and com.unity.addressables/AssetBundles/<group>/<hash>/__data
+            List<Map.Entry<String, String>> modImgEntryNames = new ArrayList<>();
+            Map<String, String> bundleEntryNames = new LinkedHashMap<>();
+            try (ZipFile zip = openModZip(stagedZip)) {
+                Enumeration<? extends ZipEntry> scan = zip.entries();
+                int seen = 0;
+                while (scan.hasMoreElements()) {
+                    seen++;
+                    if (seen > MAX_MOD_ENTRIES * 2) throw new IOException("压缩包内文件过多");
+                    ZipEntry entry = scan.nextElement();
+                    if (entry.isDirectory()) continue;
+                    String bundleRel = sanitizeAssetBundleEntry(entry.getName());
+                    if (bundleRel != null) {
+                        if (bundleEntryNames.containsKey(bundleRel)) {
+                            throw new IOException("压缩包内包含重复的资源目标：" + shortBundleRel(bundleRel));
+                        }
+                        bundleEntryNames.put(bundleRel, entry.getName());
+                        continue;
+                    }
+                    String modImgRel = sanitizeModImgEntry(entry.getName());
+                    if (modImgRel != null) {
+                        modImgEntryNames.add(new java.util.AbstractMap.SimpleEntry<>(entry.getName(), modImgRel));
+                    }
+                }
+                if (modImgEntryNames.isEmpty() && bundleEntryNames.isEmpty()) {
+                    Enumeration<? extends ZipEntry> fb = zip.entries();
+                    while (fb.hasMoreElements()) {
+                        ZipEntry entry = fb.nextElement();
+                        if (entry.isDirectory()) continue;
+                        String rel = sanitizeModImgRootFallback(entry.getName());
+                        if (rel != null) {
+                            modImgEntryNames.add(new java.util.AbstractMap.SimpleEntry<>(entry.getName(), rel));
+                        }
+                    }
+                }
+            }
+
+            if (modImgEntryNames.isEmpty() && bundleEntryNames.isEmpty()) {
+                throw new IOException("压缩包中未检测到可用的 modimg/*.png 贴图或安卓 AssetBundles 资源（__data）");
+            }
+            if (modImgEntryNames.size() > MAX_MOD_ENTRIES) {
+                throw new IOException("Mod 贴图数量超出上限（" + MAX_MOD_ENTRIES + "）");
+            }
+
+            // Load previous receipt for self-update / version switching cleanup
+            File existingReceiptFile = new File(receiptsDir, modId + ".json");
+            Map<String, ModBundleRecord> prevBundles = new LinkedHashMap<>();
+            Set<String> prevModImgs = new LinkedHashSet<>();
+            if (existingReceiptFile.isFile()) {
+                try {
+                    Map<String, Object> oldRec = MiniJson.parseObject(readUtf8File(existingReceiptFile, 2 * 1024 * 1024));
+                    if (!"xspkg".equalsIgnoreCase(MiniJson.stringField(oldRec, "installKind"))) {
+                        for (ModBundleRecord br : parseReceiptBundleRecords(oldRec)) {
+                            prevBundles.put(br.rel, br);
+                        }
+                        Object rawPrevFiles = oldRec.get("files");
+                        if (rawPrevFiles instanceof List<?>) {
+                            for (Object rf : (List<?>) rawPrevFiles) {
+                                String safe = sanitizeModImgRelative(rf == null ? "" : String.valueOf(rf).replace('\\', '/'));
+                                if (safe != null) prevModImgs.add(safe);
+                            }
+                        }
+                    }
+                } catch (Exception ignored) { }
+            }
+
+            boolean touchesBundles = !bundleEntryNames.isEmpty() || !prevBundles.isEmpty();
+            if (touchesBundles && gameRunning) {
+                throw new IOException("游戏仍在运行，请先彻底退出游戏后再安装或更新含模型/动画的整合包。");
+            }
+
+            // Validate AssetBundles security, conflicts, and stage outside game directory
+            String canonFilesRoot = filesRoot.getCanonicalPath() + File.separator;
+            List<StagedBundleItem> stagedBundles = new ArrayList<>();
+            if (!bundleEntryNames.isEmpty()) {
+                Set<String> protectedRels = collectProtectedCoreBundleRels(filesRoot, spec);
+                Set<String> protectedGroups = collectProtectedCoreBundleGroups(protectedRels);
+                for (String rel : bundleEntryNames.keySet()) {
+                    if (isProtectedBundleRel(rel, protectedRels, protectedGroups)) {
+                        throw new SecurityException("拦截危险路径：模组不允许覆盖星枢核心框架资源（" + shortBundleRel(rel) + "）");
+                    }
+                }
+
+                // Cross-mod bundle conflict check (explicitly excluding modId itself for safe self-update)
+                Map<String, String> otherOwners = collectActiveBundleOwners(receiptsDir, modId);
+                for (String rel : bundleEntryNames.keySet()) {
+                    String owner = otherOwners.get(rel);
+                    if (owner != null) {
+                        throw new IOException("目标资源与已安装模组「" + owner + "」冲突（"
+                            + shortBundleRel(rel) + "），请先卸载冲突模组后再安装。");
+                    }
+                }
+
+                stagingDir = new File(new File(backups, "mod-staging"), modId + "-" + System.nanoTime());
+                if (!stagingDir.isDirectory() && !stagingDir.mkdirs()) {
+                    throw new IOException("无法创建模组临时校验目录");
+                }
+
+                long totalStaged = 0L;
+                byte[] buf = new byte[65536];
+                try (ZipFile zip = openModZip(stagedZip)) {
+                    int idx = 0;
+                    for (Map.Entry<String, String> be : bundleEntryNames.entrySet()) {
+                        String rel = be.getKey();
+                        ZipEntry ze = zip.getEntry(be.getValue());
+                        if (ze == null || ze.isDirectory()) {
+                            throw new IOException("压缩包缺少资源条目：" + be.getValue());
+                        }
+                        File target = new File(filesRoot, rel).getCanonicalFile();
+                        if (!target.getPath().startsWith(canonFilesRoot)) {
+                            throw new SecurityException("拦截越界资源路径：" + be.getValue());
+                        }
+                        File stagedFile = new File(stagingDir, "bundle_" + (idx++) + ".__data");
+                        MessageDigest md = MessageDigest.getInstance("SHA-256");
+                        long entryBytes = 0L;
+                        try (InputStream in = zip.getInputStream(ze);
+                             FileOutputStream out = new FileOutputStream(stagedFile)) {
+                            int n;
+                            while ((n = in.read(buf)) != -1) {
+                                entryBytes += n;
+                                totalStaged += n;
+                                if (entryBytes > MAX_SINGLE_MOD_BUNDLE_BYTES) {
+                                    throw new IOException("单个资源包超过 256 MB 上限：" + shortBundleRel(rel));
+                                }
+                                if (totalStaged > MAX_MOD_UNPACKED_BYTES) {
+                                    throw new IOException("整合包解压总大小超出安全上限");
+                                }
+                                md.update(buf, 0, n);
+                                out.write(buf, 0, n);
+                            }
+                            out.flush();
+                            try { out.getFD().sync(); } catch (IOException ignored) { }
+                        }
+                        validateModUnityFsHeader(stagedFile, shortBundleRel(rel));
+                        String sha = PayloadDownloadManager.hex(md.digest());
+                        if (target.isFile()) {
+                            probe(target);
+                        }
+                        stagedBundles.add(new StagedBundleItem(rel, stagedFile, sha, entryBytes));
+                    }
+                }
+            }
+
+            // Apply staged AssetBundles with vanilla backup preservation + in-place inode overwrite + rollback
+            File modBackupDir = new File(new File(backups, "mod-backups"), modId);
+            List<ModBundleRecord> newBundleRecords = new ArrayList<>();
+            List<AppliedBundleRollback> appliedRollbacks = new ArrayList<>();
+            if (!stagedBundles.isEmpty()) {
+                if (!modBackupDir.isDirectory() && !modBackupDir.mkdirs()) {
+                    throw new IOException("无法创建模组原版备份目录");
+                }
+                try {
+                    int snapIdx = 0;
+                    for (StagedBundleItem item : stagedBundles) {
+                        File target = new File(filesRoot, item.rel).getCanonicalFile();
+                        boolean targetExistedNow = target.isFile();
+                        ModBundleRecord prev = prevBundles.get(item.rel);
+                        boolean reusePrevVanilla = prev != null
+                            && (!prev.existedBefore || (!prev.backupName.isEmpty() && new File(modBackupDir, prev.backupName).isFile()));
+
+                        String backupName;
+                        String origSha;
+                        boolean existedBefore;
+                        File newlyCreatedBackup = null;
+                        File rollbackFile = null;
+
+                        if (reusePrevVanilla) {
+                            backupName = prev.backupName;
+                            origSha = prev.originalSha256;
+                            existedBefore = prev.existedBefore;
+                            if (targetExistedNow) {
+                                rollbackFile = new File(stagingDir, "rb_" + (snapIdx++) + ".__data");
+                                copy(target, rollbackFile);
+                            }
+                        } else if (targetExistedNow) {
+                            origSha = hash(target);
+                            backupName = bundleBackupFileName(item.rel);
+                            File backupFile = new File(modBackupDir, backupName);
+                            copy(target, backupFile);
+                            if (!hash(backupFile).equals(origSha)) {
+                                backupFile.delete();
+                                throw new IOException("备份游戏原版资源时校验失败：" + shortBundleRel(item.rel));
+                            }
+                            existedBefore = true;
+                            newlyCreatedBackup = backupFile;
+                            rollbackFile = backupFile;
+                        } else {
+                            existedBefore = false;
+                            backupName = "";
+                            origSha = "";
+                        }
+
+                        if (!targetExistedNow) {
+                            File parent = target.getParentFile();
+                            if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+                                throw new IOException(uncachedBundleWriteHint(item.rel));
+                            }
+                        }
+                        try {
+                            // Overwrite existing inode in-place to preserve game UID ownership & SELinux label.
+                            copy(item.stagedFile, target);
+                        } catch (IOException writeErr) {
+                            String msg = String.valueOf(writeErr.getMessage());
+                            if (!targetExistedNow && (msg.contains("Permission denied") || msg.contains("EACCES") || msg.contains("Operation not permitted"))) {
+                                throw new IOException(uncachedBundleWriteHint(item.rel), writeErr);
+                            }
+                            throw writeErr;
+                        }
+                        appliedRollbacks.add(new AppliedBundleRollback(target, rollbackFile, targetExistedNow, newlyCreatedBackup));
+                        if (!hash(target).equals(item.sha256)) {
+                            throw new IOException("写入后资源 SHA-256 校验未通过：" + shortBundleRel(item.rel));
+                        }
+                        newBundleRecords.add(new ModBundleRecord(item.rel, item.sha256, item.size, backupName, origSha, existedBefore));
+                    }
+                } catch (Exception applyErr) {
+                    for (int i = appliedRollbacks.size() - 1; i >= 0; i--) {
+                        AppliedBundleRollback rb = appliedRollbacks.get(i);
+                        try {
+                            if (rb.existedBeforeWrite && rb.rollbackFile != null && rb.rollbackFile.isFile()) {
+                                copy(rb.rollbackFile, rb.target);
+                            } else if (!rb.existedBeforeWrite && rb.target.isFile()) {
+                                rb.target.delete();
+                            }
+                        } catch (Exception ignored) { }
+                        if (rb.newlyCreatedBackup != null && rb.newlyCreatedBackup.isFile()) {
+                            rb.newlyCreatedBackup.delete();
+                        }
+                    }
+                    throw applyErr;
+                }
+            }
+
+            // Restore any bundles owned by previous version of this mod that are no longer in the new archive
+            if (!prevBundles.isEmpty()) {
+                Set<String> newRels = new LinkedHashSet<>();
+                for (ModBundleRecord r : newBundleRecords) newRels.add(r.rel);
+                for (ModBundleRecord oldBr : prevBundles.values()) {
+                    if (newRels.contains(oldBr.rel)) continue;
+                    restoreSingleBundleRecord(filesRoot, canonFilesRoot, modBackupDir, oldBr);
+                }
+                if (newBundleRecords.isEmpty() && modBackupDir.isDirectory()) {
+                    deleteDirQuietly(modBackupDir);
+                }
+            }
+
+            // Extract modimg/*.png entries if present
+            File modImgDir = new File(filesRoot, "modimg");
+            List<String> installedModImgs = new ArrayList<>();
+            if (!modImgEntryNames.isEmpty()) {
+                if (!modImgDir.isDirectory() && !modImgDir.mkdirs()) {
+                    throw new IOException("无法创建游戏 modimg 目录：" + modImgDir.getAbsolutePath());
+                }
+                installedModImgs = extractModImgEntries(stagedZip, modImgDir, modImgEntryNames);
+                ensureStaticPortraitsModuleEnabled(filesRoot);
+            }
+
+            // Clean up stale modimg files from previous version of this mod that are not kept by other mods
+            if (!prevModImgs.isEmpty() && modImgDir.isDirectory()) {
+                Set<String> newImgSet = new LinkedHashSet<>(installedModImgs);
+                Set<String> keepByOthers = collectOtherModImgPaths(receiptsDir, existingReceiptFile);
+                String canonModImg = modImgDir.getCanonicalPath() + File.separator;
+                for (String oldRel : prevModImgs) {
+                    if (newImgSet.contains(oldRel) || keepByOthers.contains(oldRel)) continue;
+                    File oldFile = new File(modImgDir, oldRel).getCanonicalFile();
+                    if (oldFile.getPath().startsWith(canonModImg) && oldFile.isFile()) {
+                        oldFile.delete();
+                    }
+                }
+            }
+
+            String actualKind = !newBundleRecords.isEmpty() ? "bundle_mod" : "modimg";
+            List<Map<String, Object>> bundleMaps = new ArrayList<>(newBundleRecords.size());
+            for (ModBundleRecord r : newBundleRecords) {
+                bundleMaps.add(r.toMap());
+            }
+
+            Map<String, Object> receipt = new LinkedHashMap<>();
+            receipt.put("id", modId);
+            receipt.put("name", MiniJson.stringField(metaMap, "name"));
+            receipt.put("version", MiniJson.stringField(metaMap, "version"));
+            receipt.put("sha256", expectedSha);
+            receipt.put("installKind", actualKind);
+            receipt.put("installedAt", System.currentTimeMillis());
+            receipt.put("files", installedModImgs);
+            receipt.put("bundleFiles", bundleMaps);
+            receipt.put("modImgCount", installedModImgs.size());
+            receipt.put("bundleCount", newBundleRecords.size());
+            writeTextFileAtomic(existingReceiptFile, MiniJson.stringify(receipt));
+
+            Map<String, Object> resp = new LinkedHashMap<>();
+            resp.put("ok", Boolean.TRUE);
+            resp.put("modId", modId);
+            resp.put("installKind", actualKind);
+            resp.put("fileCount", installedModImgs.size() + newBundleRecords.size());
+            resp.put("modImgCount", installedModImgs.size());
+            resp.put("bundleCount", newBundleRecords.size());
+            resp.put("modImgDir", modImgDir.getAbsolutePath());
+            return MiniJson.stringify(resp);
+        } catch (Exception e) {
+            return MiniJson.stringify(Collections.singletonMap("error", friendly(e)));
+        } finally {
+            if (stagingDir != null) deleteDirQuietly(stagingDir);
+        }
+    }
+
     String listInstalledMods(String packageName) {
         try {
             String pkg = GamePackageCatalog.requireValidPackageName(packageName);
-            File filesRoot = GamePackageCatalog.filesRoot(pkg);
+            return listInstalledModsForRoot(GamePackageCatalog.filesRoot(pkg), GamePackageCatalog.backupRoot(pkg));
+        } catch (Exception e) {
+            return MiniJson.stringify(Collections.singletonMap("error", friendly(e)));
+        }
+    }
+
+    String listInstalledModsForRoot(File filesRoot, File backups) {
+        try {
             File modImgDir = new File(filesRoot, "modimg");
             File pluginsDir = new File(filesRoot, "xingshu/plugins");
-            File backups = GamePackageCatalog.backupRoot(pkg);
             File receiptsDir = new File(backups, "mods");
 
             List<Map<String, Object>> mods = new ArrayList<>();
+            int totalBundleCount = 0;
             if (receiptsDir.isDirectory()) {
                 File[] entries = receiptsDir.listFiles();
                 if (entries != null) {
@@ -859,39 +1256,55 @@ final class InstallerEngine {
                     for (File f : entries) {
                         if (!f.isFile() || !f.getName().endsWith(".json")) continue;
                         try {
-                            Map<String, Object> rec = MiniJson.parseObject(readUtf8File(f, 1024 * 1024));
+                            Map<String, Object> rec = MiniJson.parseObject(readUtf8File(f, 2 * 1024 * 1024));
                             String modId = MiniJson.stringField(rec, "id");
                             if (!AndroidWorkshopClient.isSafeModId(modId)) continue;
                             String kind = MiniJson.stringField(rec, "installKind");
                             boolean isXspkg = "xspkg".equalsIgnoreCase(kind);
+                            List<ModBundleRecord> bundleRecs = isXspkg ? Collections.emptyList() : parseReceiptBundleRecords(rec);
+                            boolean isBundleMod = !isXspkg && ("bundle_mod".equalsIgnoreCase(kind) || !bundleRecs.isEmpty());
+
+                            int modImgDeclared = 0;
+                            int modImgPresent = 0;
                             Object rawFiles = rec.get("files");
-                            int declared = 0;
-                            int present = 0;
                             if (rawFiles instanceof List<?>) {
                                 for (Object rf : (List<?>) rawFiles) {
                                     if (rf == null) continue;
-                                    declared++;
+                                    modImgDeclared++;
                                     String rel = String.valueOf(rf).replace('\\', '/');
                                     if (isXspkg) {
                                         if (isSafeXspkgTarget(rel) && new File(filesRoot, rel).isFile()) {
-                                            present++;
+                                            modImgPresent++;
                                         }
                                     } else {
                                         String safeMod = sanitizeModImgRelative(rel);
                                         if (safeMod != null && new File(modImgDir, safeMod).isFile()) {
-                                            present++;
+                                            modImgPresent++;
                                         }
                                     }
                                 }
                             }
+
+                            int bundleDeclared = bundleRecs.size();
+                            int bundlePresent = 0;
+                            for (ModBundleRecord br : bundleRecs) {
+                                File bf = new File(filesRoot, br.rel);
+                                if (bf.isFile() && (br.size <= 0L || bf.length() == br.size)) {
+                                    bundlePresent++;
+                                }
+                            }
+                            totalBundleCount += bundlePresent;
+
                             Map<String, Object> summary = new LinkedHashMap<>();
                             summary.put("id", modId);
                             summary.put("name", MiniJson.stringField(rec, "name"));
                             summary.put("version", MiniJson.stringField(rec, "version"));
                             summary.put("sha256", MiniJson.stringField(rec, "sha256"));
-                            summary.put("installKind", isXspkg ? "xspkg" : "modimg");
-                            summary.put("declaredCount", declared);
-                            summary.put("presentCount", present);
+                            summary.put("installKind", isXspkg ? "xspkg" : (isBundleMod ? "bundle_mod" : "modimg"));
+                            summary.put("declaredCount", modImgDeclared + bundleDeclared);
+                            summary.put("presentCount", modImgPresent + bundlePresent);
+                            summary.put("modImgCount", isXspkg ? 0 : modImgDeclared);
+                            summary.put("bundleCount", bundleDeclared);
                             mods.add(summary);
                         } catch (Exception ignored) { }
                     }
@@ -917,6 +1330,7 @@ final class InstallerEngine {
             out.put("nativeAntiCensor", nativeAntiCensor);
             out.put("nativeAntiCensorFileExists", apcFile.isFile());
             out.put("totalPngCount", totalPng);
+            out.put("totalBundleCount", totalBundleCount);
             out.put("activeModuleCount", activeModules);
             out.put("modImgDir", modImgDir.getAbsolutePath());
             return MiniJson.stringify(out);
@@ -933,62 +1347,96 @@ final class InstallerEngine {
             if (!backups.isDirectory() && !backups.mkdirs()) throw new IOException("无法访问备份目录");
             try (RandomAccessFile lockFile = new RandomAccessFile(new File(backups, "install.lock"), "rw");
                  FileLock ignored = lockFile.getChannel().lock()) {
-                File filesRoot = GamePackageCatalog.filesRoot(pkg);
-                File modImgDir = new File(filesRoot, "modimg");
-                File receiptsDir = new File(backups, "mods");
-                File targetReceipt = new File(receiptsDir, modId + ".json");
-                if (!targetReceipt.isFile()) {
-                    return MiniJson.stringify(Collections.singletonMap("error", "未找到该模组的安装记录"));
-                }
-
-                Map<String, Object> rec = MiniJson.parseObject(readUtf8File(targetReceipt, 1024 * 1024));
-                boolean isXspkg = "xspkg".equalsIgnoreCase(MiniJson.stringField(rec, "installKind"));
-
-                Set<String> keepByOthers = new LinkedHashSet<>();
-                File[] all = receiptsDir.listFiles();
-                if (all != null) {
-                    for (File other : all) {
-                        if (!other.isFile() || !other.getName().endsWith(".json") || other.equals(targetReceipt)) continue;
-                        try {
-                            Map<String, Object> oRec = MiniJson.parseObject(readUtf8File(other, 1024 * 1024));
-                            boolean oXspkg = "xspkg".equalsIgnoreCase(MiniJson.stringField(oRec, "installKind"));
-                            if (oXspkg != isXspkg) continue;
-                            Object oFiles = oRec.get("files");
-                            if (oFiles instanceof List<?>) {
-                                for (Object rf : (List<?>) oFiles) {
-                                    String raw = rf == null ? "" : String.valueOf(rf).replace('\\', '/');
-                                    String safe = isXspkg ? (isSafeXspkgTarget(raw) ? raw : null) : sanitizeModImgRelative(raw);
-                                    if (safe != null) keepByOthers.add(safe);
-                                }
-                            }
-                        } catch (Exception ignoredEx) { }
-                    }
-                }
-
-                Object rawFiles = rec.get("files");
-                int removed = 0;
-                File baseDir = isXspkg ? filesRoot : modImgDir;
-                if (rawFiles instanceof List<?> && baseDir.isDirectory()) {
-                    String canonRoot = baseDir.getCanonicalPath() + File.separator;
-                    for (Object rf : (List<?>) rawFiles) {
-                        String raw = rf == null ? "" : String.valueOf(rf).replace('\\', '/');
-                        String safe = isXspkg ? (isSafeXspkgTarget(raw) ? raw : null) : sanitizeModImgRelative(raw);
-                        if (safe == null || keepByOthers.contains(safe)) continue;
-                        File disk = new File(baseDir, safe).getCanonicalFile();
-                        if (disk.getPath().startsWith(canonRoot) && disk.isFile() && disk.delete()) {
-                            removed++;
-                        }
-                    }
-                }
-                targetReceipt.delete();
-
-                Map<String, Object> out = new LinkedHashMap<>();
-                out.put("ok", Boolean.TRUE);
-                out.put("modId", modId);
-                out.put("installKind", isXspkg ? "xspkg" : "modimg");
-                out.put("removedFiles", removed);
-                return MiniJson.stringify(out);
+                return removeModPackForRoot(GamePackageCatalog.filesRoot(pkg), backups, running(pkg), modId);
             }
+        } catch (Exception e) {
+            return MiniJson.stringify(Collections.singletonMap("error", friendly(e)));
+        }
+    }
+
+    String removeModPackForRoot(File filesRoot, File backups, boolean gameRunning, String modId) {
+        try {
+            if (!AndroidWorkshopClient.isSafeModId(modId)) throw new IllegalArgumentException("模组标识无效");
+            File modImgDir = new File(filesRoot, "modimg");
+            File receiptsDir = new File(backups, "mods");
+            File targetReceipt = new File(receiptsDir, modId + ".json");
+            if (!targetReceipt.isFile()) {
+                return MiniJson.stringify(Collections.singletonMap("error", "未找到该模组的安装记录"));
+            }
+
+            Map<String, Object> rec = MiniJson.parseObject(readUtf8File(targetReceipt, 2 * 1024 * 1024));
+            String kind = MiniJson.stringField(rec, "installKind");
+            boolean isXspkg = "xspkg".equalsIgnoreCase(kind);
+            List<ModBundleRecord> bundleRecs = isXspkg ? Collections.emptyList() : parseReceiptBundleRecords(rec);
+            if (!bundleRecs.isEmpty() && gameRunning) {
+                throw new IOException("游戏仍在运行，请先彻底退出游戏后再卸载含模型/动画的整合包。");
+            }
+
+            // Restore replaced AssetBundles back to exact vanilla backups (preserving inode!)
+            int restoredBundles = 0;
+            int removedBundles = 0;
+            int missingBackups = 0;
+            File modBackupDir = new File(new File(backups, "mod-backups"), modId);
+            if (!bundleRecs.isEmpty() && filesRoot.isDirectory()) {
+                String canonFilesRoot = filesRoot.getCanonicalPath() + File.separator;
+                for (ModBundleRecord br : bundleRecs) {
+                    int status = restoreSingleBundleRecord(filesRoot, canonFilesRoot, modBackupDir, br);
+                    if (status == 1) restoredBundles++;
+                    else if (status == 2) removedBundles++;
+                    else if (status == -1) missingBackups++;
+                }
+            }
+            if (modBackupDir.isDirectory()) {
+                deleteDirQuietly(modBackupDir);
+            }
+
+            Set<String> keepByOthers = new LinkedHashSet<>();
+            File[] all = receiptsDir.listFiles();
+            if (all != null) {
+                for (File other : all) {
+                    if (!other.isFile() || !other.getName().endsWith(".json") || other.equals(targetReceipt)) continue;
+                    try {
+                        Map<String, Object> oRec = MiniJson.parseObject(readUtf8File(other, 2 * 1024 * 1024));
+                        boolean oXspkg = "xspkg".equalsIgnoreCase(MiniJson.stringField(oRec, "installKind"));
+                        if (oXspkg != isXspkg) continue;
+                        Object oFiles = oRec.get("files");
+                        if (oFiles instanceof List<?>) {
+                            for (Object rf : (List<?>) oFiles) {
+                                String raw = rf == null ? "" : String.valueOf(rf).replace('\\', '/');
+                                String safe = isXspkg ? (isSafeXspkgTarget(raw) ? raw : null) : sanitizeModImgRelative(raw);
+                                if (safe != null) keepByOthers.add(safe);
+                            }
+                        }
+                    } catch (Exception ignoredEx) { }
+                }
+            }
+
+            Object rawFiles = rec.get("files");
+            int removed = 0;
+            File baseDir = isXspkg ? filesRoot : modImgDir;
+            if (rawFiles instanceof List<?> && baseDir.isDirectory()) {
+                String canonRoot = baseDir.getCanonicalPath() + File.separator;
+                for (Object rf : (List<?>) rawFiles) {
+                    String raw = rf == null ? "" : String.valueOf(rf).replace('\\', '/');
+                    String safe = isXspkg ? (isSafeXspkgTarget(raw) ? raw : null) : sanitizeModImgRelative(raw);
+                    if (safe == null || keepByOthers.contains(safe)) continue;
+                    File disk = new File(baseDir, safe).getCanonicalFile();
+                    if (disk.getPath().startsWith(canonRoot) && disk.isFile() && disk.delete()) {
+                        removed++;
+                    }
+                }
+            }
+            targetReceipt.delete();
+
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", Boolean.TRUE);
+            out.put("modId", modId);
+            out.put("installKind", isXspkg ? "xspkg" : (!bundleRecs.isEmpty() ? "bundle_mod" : "modimg"));
+            out.put("removedFiles", removed);
+            out.put("restoredBundles", restoredBundles);
+            out.put("removedBundles", removedBundles);
+            out.put("missingBackups", missingBackups);
+            return MiniJson.stringify(out);
         } catch (Exception e) {
             return MiniJson.stringify(Collections.singletonMap("error", friendly(e)));
         }
@@ -1579,6 +2027,287 @@ final class InstallerEngine {
             }
         }
         return extracted;
+    }
+
+    /**
+     * Normalizes an Android Addressables cache bundle entry such as
+     * {@code com.unity.addressables/AssetBundles/<32hex>/<32hex>/__data} or
+     * {@code wrapper/AssetBundles/<32hex>/<32hex>/__data} to its canonical path relative to
+     * {@code filesRoot}. Rejects traversal, macOS metadata, non-hex hashes, or non-__data leaves.
+     */
+    static String sanitizeAssetBundleEntry(String rawEntryName) {
+        if (rawEntryName == null || rawEntryName.isEmpty()) return null;
+        if (rawEntryName.indexOf('\0') >= 0 || rawEntryName.indexOf(':') >= 0
+                || rawEntryName.indexOf('\r') >= 0 || rawEntryName.indexOf('\n') >= 0) {
+            return null;
+        }
+        String norm = rawEntryName.replace('\\', '/');
+        if (norm.endsWith("/")) return null;
+        String[] parts = norm.split("/");
+        List<String> clean = new ArrayList<>();
+        for (String seg : parts) {
+            if (seg.equals("..") || "__MACOSX".equalsIgnoreCase(seg) || seg.startsWith("._")) {
+                return null;
+            }
+            if (seg.isEmpty() || seg.equals(".")) continue;
+            clean.add(seg);
+        }
+        int abIdx = -1;
+        for (int i = 0; i < clean.size(); i++) {
+            if ("AssetBundles".equalsIgnoreCase(clean.get(i))) {
+                abIdx = i;
+            }
+        }
+        if (abIdx < 0 || abIdx + 3 != clean.size() - 1) return null;
+        String group = clean.get(abIdx + 1);
+        String hash = clean.get(abIdx + 2);
+        String leaf = clean.get(abIdx + 3);
+        if (!HEX32_PATTERN.matcher(group).matches() || !HEX32_PATTERN.matcher(hash).matches()) {
+            return null;
+        }
+        if (!"__data".equals(leaf)) return null;
+        return "com.unity.addressables/AssetBundles/"
+            + group.toLowerCase(Locale.ROOT) + "/"
+            + hash.toLowerCase(Locale.ROOT) + "/__data";
+    }
+
+    static void validateModUnityFsHeader(File file, String displayName) throws IOException {
+        if (file == null || !file.isFile()) {
+            throw new IOException("资源包不存在：" + displayName);
+        }
+        long len = file.length();
+        if (len < 32L || len > MAX_SINGLE_MOD_BUNDLE_BYTES) {
+            throw new IOException("资源包体积异常（" + displayName + "）");
+        }
+        byte[] head = new byte[8];
+        try (FileInputStream in = new FileInputStream(file)) {
+            int offset = 0;
+            while (offset < head.length) {
+                int n = in.read(head, offset, head.length - offset);
+                if (n < 0) break;
+                offset += n;
+            }
+            if (offset < head.length) {
+                throw new IOException("资源包头部不完整：" + displayName);
+            }
+        }
+        byte[] expected = new byte[] { 'U', 'n', 'i', 't', 'y', 'F', 'S', 0 };
+        if (!Arrays.equals(head, expected)) {
+            throw new IOException("资源包不是有效的 UnityFS 格式：" + displayName);
+        }
+    }
+
+    private static List<String> extractModImgEntries(
+            File zipFile,
+            File modImgDir,
+            List<Map.Entry<String, String>> entries) throws IOException {
+        String canonRoot = modImgDir.getCanonicalPath() + File.separator;
+        List<String> extracted = new ArrayList<>(entries.size());
+        long totalBytes = 0L;
+        byte[] buf = new byte[32768];
+        try (ZipFile zip = openModZip(zipFile)) {
+            for (Map.Entry<String, String> item : entries) {
+                ZipEntry ze = zip.getEntry(item.getKey());
+                if (ze == null || ze.isDirectory()) continue;
+                String rel = item.getValue();
+                File outFile = new File(modImgDir, rel).getCanonicalFile();
+                if (!outFile.getPath().startsWith(canonRoot)) {
+                    throw new SecurityException("拦截非法压缩包路径：" + item.getKey());
+                }
+                File parent = outFile.getParentFile();
+                if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+                    throw new IOException("无法创建子目录：" + parent.getAbsolutePath());
+                }
+                try (InputStream in = zip.getInputStream(ze);
+                     FileOutputStream out = new FileOutputStream(outFile)) {
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        totalBytes += n;
+                        if (totalBytes > MAX_MOD_UNPACKED_BYTES) {
+                            throw new IOException("Mod 解压总大小超出安全上限");
+                        }
+                        out.write(buf, 0, n);
+                    }
+                    out.flush();
+                }
+                extracted.add(rel);
+            }
+        }
+        return extracted;
+    }
+
+    private static Set<String> collectProtectedCoreBundleRels(File filesRoot, CoreRuntimeSpec spec) {
+        Set<String> out = new LinkedHashSet<>();
+        if (spec != null && spec.bundleRelativePath != null && !spec.bundleRelativePath.isEmpty()) {
+            String norm = sanitizeAssetBundleEntry(spec.bundleRelativePath);
+            if (norm != null) out.add(norm);
+            if (filesRoot != null && spec.catalogRelativePath != null && !spec.catalogRelativePath.isEmpty()) {
+                try {
+                    File catalog = new File(filesRoot, spec.catalogRelativePath);
+                    if (catalog.isFile()) {
+                        String resolved = AddressablesCatalog.resolveManagedRuntimeRelativePath(
+                            filesRoot, catalog, spec.bundleRelativePath);
+                        String normResolved = sanitizeAssetBundleEntry(resolved);
+                        if (normResolved != null) out.add(normResolved);
+                    }
+                } catch (Exception ignored) { }
+            }
+        }
+        return out;
+    }
+
+    private static Set<String> collectProtectedCoreBundleGroups(Set<String> protectedRels) {
+        Set<String> groups = new LinkedHashSet<>();
+        // Known managed runtime assembly groups (never valid targets for community cosmetic mods)
+        groups.add("4da1f23c112208b0f8df2a1327b4e4ce");
+        for (String rel : protectedRels) {
+            String g = extractBundleGroup(rel);
+            if (!g.isEmpty()) groups.add(g);
+        }
+        return groups;
+    }
+
+    private static boolean isProtectedBundleRel(String rel, Set<String> protectedRels, Set<String> protectedGroups) {
+        if (rel == null) return true;
+        String lower = rel.toLowerCase(Locale.ROOT);
+        if (protectedRels.contains(lower)) return true;
+        String group = extractBundleGroup(lower);
+        return !group.isEmpty() && protectedGroups.contains(group);
+    }
+
+    private static String extractBundleGroup(String canonicalRel) {
+        if (canonicalRel == null) return "";
+        String[] parts = canonicalRel.split("/");
+        // com.unity.addressables / AssetBundles / <group> / <hash> / __data
+        return parts.length == 5 ? parts[2].toLowerCase(Locale.ROOT) : "";
+    }
+
+    private static String bundleBackupFileName(String canonicalRel) {
+        String[] parts = canonicalRel.split("/");
+        if (parts.length == 5) {
+            return parts[2].toLowerCase(Locale.ROOT) + "_" + parts[3].toLowerCase(Locale.ROOT) + ".__data";
+        }
+        return "bundle_" + Math.abs(canonicalRel.hashCode()) + ".__data";
+    }
+
+    private static String shortBundleRel(String canonicalRel) {
+        String[] parts = canonicalRel.split("/");
+        if (parts.length == 5) {
+            return parts[2].substring(0, 8) + "/" + parts[3].substring(0, 8) + "/__data";
+        }
+        return canonicalRel;
+    }
+
+    private static String uncachedBundleWriteHint(String rel) {
+        return "目标游戏资源尚未在本地缓存（" + shortBundleRel(rel)
+            + "），当前无线调试模式禁止新建资源目录。请先进入游戏下载完整资源或查看一次该角色并彻底退出游戏后再试，或切换 Shizuku / Root 模式。";
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<ModBundleRecord> parseReceiptBundleRecords(Map<String, Object> rec) {
+        List<ModBundleRecord> out = new ArrayList<>();
+        if (rec == null) return out;
+        Object raw = rec.get("bundleFiles");
+        if (!(raw instanceof List<?>)) return out;
+        for (Object obj : (List<?>) raw) {
+            if (obj instanceof Map<?, ?>) {
+                ModBundleRecord br = ModBundleRecord.fromMap((Map<String, Object>) obj);
+                if (br != null) out.add(br);
+            }
+        }
+        return out;
+    }
+
+    private static Map<String, String> collectActiveBundleOwners(File receiptsDir, String excludeModId) {
+        Map<String, String> owners = new LinkedHashMap<>();
+        if (receiptsDir == null || !receiptsDir.isDirectory()) return owners;
+        File[] files = receiptsDir.listFiles();
+        if (files == null) return owners;
+        for (File f : files) {
+            if (!f.isFile() || !f.getName().endsWith(".json")) continue;
+            try {
+                Map<String, Object> rec = MiniJson.parseObject(readUtf8File(f, 2 * 1024 * 1024));
+                String id = MiniJson.stringField(rec, "id");
+                if (id.isEmpty() || id.equals(excludeModId)) continue;
+                String name = MiniJson.stringField(rec, "name");
+                String label = name.isEmpty() ? id : name;
+                for (ModBundleRecord br : parseReceiptBundleRecords(rec)) {
+                    owners.putIfAbsent(br.rel, label);
+                }
+            } catch (Exception ignored) { }
+        }
+        return owners;
+    }
+
+    private static Set<String> collectOtherModImgPaths(File receiptsDir, File excludeReceiptFile) {
+        Set<String> keep = new LinkedHashSet<>();
+        if (receiptsDir == null || !receiptsDir.isDirectory()) return keep;
+        File[] files = receiptsDir.listFiles();
+        if (files == null) return keep;
+        for (File f : files) {
+            if (!f.isFile() || !f.getName().endsWith(".json") || f.equals(excludeReceiptFile)) continue;
+            try {
+                Map<String, Object> rec = MiniJson.parseObject(readUtf8File(f, 2 * 1024 * 1024));
+                if ("xspkg".equalsIgnoreCase(MiniJson.stringField(rec, "installKind"))) continue;
+                Object rawFiles = rec.get("files");
+                if (rawFiles instanceof List<?>) {
+                    for (Object rf : (List<?>) rawFiles) {
+                        String safe = sanitizeModImgRelative(rf == null ? "" : String.valueOf(rf).replace('\\', '/'));
+                        if (safe != null) keep.add(safe);
+                    }
+                }
+            } catch (Exception ignored) { }
+        }
+        return keep;
+    }
+
+    /**
+     * Restores a single replaced AssetBundle record back to vanilla.
+     * Returns 1 if restored from backup, 2 if newly created mod bundle deleted,
+     * 0 if nothing needed (e.g. game cache cleared), -1 if backup was missing.
+     */
+    private static int restoreSingleBundleRecord(
+            File filesRoot,
+            String canonFilesRoot,
+            File modBackupDir,
+            ModBundleRecord br) throws Exception {
+        File target = new File(filesRoot, br.rel).getCanonicalFile();
+        if (!target.getPath().startsWith(canonFilesRoot)) {
+            return 0;
+        }
+        if (br.existedBefore) {
+            File backupFile = br.backupName.isEmpty() ? null : new File(modBackupDir, br.backupName);
+            if (!target.isFile()) {
+                if (backupFile != null && backupFile.isFile()) backupFile.delete();
+                return 0;
+            }
+            if (backupFile == null || !backupFile.isFile()) {
+                return -1;
+            }
+            copy(backupFile, target);
+            if (PayloadDownloadManager.isValidSha256(br.originalSha256)
+                    && !hash(target).equals(br.originalSha256)) {
+                throw new IOException("还原原版资源后 SHA-256 校验未通过：" + shortBundleRel(br.rel));
+            }
+            backupFile.delete();
+            return 1;
+        } else {
+            if (target.isFile() && target.delete()) {
+                return 2;
+            }
+            return 0;
+        }
+    }
+
+    private static void deleteDirQuietly(File dir) {
+        if (dir == null || !dir.exists()) return;
+        if (dir.isDirectory()) {
+            File[] children = dir.listFiles();
+            if (children != null) {
+                for (File c : children) deleteDirQuietly(c);
+            }
+        }
+        dir.delete();
     }
 
     // ---- Game Customize (lobbybg & xingshu_customize_debug.json) ----
