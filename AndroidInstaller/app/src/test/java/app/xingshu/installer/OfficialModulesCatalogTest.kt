@@ -8,37 +8,48 @@ import org.junit.Test
 class OfficialModulesCatalogTest {
     @Test
     fun allOfficialModulesMatchExpectedIdsAndSafeFormat() {
-        assertEquals(21, OfficialModulesCatalog.ALL.size)
+        assertEquals(31, OfficialModulesCatalog.ALL.size)
         val expected = listOf(
             "hand-monitor",
+            "hand-organizer",
+            "action-assist",
             "battle-stats",
-            "auto-social",
+            "shop-tracker",
+            "chip-tracker",
             "defense-hint",
+            "combat-card-points",
             "knockback-preview",
-            "monster-action",
+            "monster-route",
+            "monster-status",
+            "event-spawn-preview",
+            "megath-damage",
+            "skill-choice-showcase",
+            "party-detector",
+            "credit-guard",
+            "player-combat-hud",
+            "player-star-buffs",
+            "select-map-name",
             "free-camera",
             "game-speed",
-            "thinking-time",
             "action-guard",
             "replay-player",
             "static-portraits",
-            "select-map-name",
-            "player-star-buffs",
-            "megath-damage",
-            "player-combat-hud",
-            "credit-guard",
+            "lobby-background",
+            "auto-thanks",
+            "auto-praise",
+            "auto-screenshot",
+            "color-nickname",
             "lazy-helper",
-            "hand-organizer",
-            "action-assist",
             "original-artwork",
         )
         assertEquals(expected, OfficialModulesCatalog.ALL.map { it.id })
-        assertEquals(21, OfficialModulesCatalog.ALL.map { it.id }.distinct().size)
+        assertEquals(31, OfficialModulesCatalog.ALL.map { it.id }.distinct().size)
         OfficialModulesCatalog.ALL.forEach { mod ->
             assertTrue("Unsafe id: ${mod.id}", OfficialModulesCatalog.isSafeId(mod.id))
             assertTrue(mod.name.isNotBlank())
             assertTrue(mod.description.isNotBlank())
             assertTrue(OfficialModulesCatalog.GROUPS.contains(mod.group))
+            assertFalse("Active id must not be retired: ${mod.id}", OfficialModulesCatalog.RETIRED_IDS.contains(mod.id))
         }
     }
 
@@ -46,7 +57,10 @@ class OfficialModulesCatalogTest {
     fun resolveActiveModulesOverridesFallbackAndMergesWorkshopEntries() {
         val remote = listOf(
             CoreRuntimeSpec.OfficialModuleSpec("hand-monitor", "手牌监视", "desc", "对局信息"),
+            CoreRuntimeSpec.OfficialModuleSpec("party-detector", "组队开黑查询", "desc", "对局信息"),
             CoreRuntimeSpec.OfficialModuleSpec("future-mod", "未来新模块", "动态下发", "实验功能"),
+            CoreRuntimeSpec.OfficialModuleSpec("monster-action", "已拆分的旧合集", "retired", "战术推演"),
+            CoreRuntimeSpec.OfficialModuleSpec("auto-social", "已拆分的旧合集", "retired", "快捷与娱乐"),
             CoreRuntimeSpec.OfficialModuleSpec("star-coin-shop", "已退役模块", "retired", "快捷与娱乐"),
         )
         val wsExtra = AndroidWorkshopClient.WorkshopMod(
@@ -72,18 +86,18 @@ class OfficialModulesCatalogTest {
         )
 
         val resolved = OfficialModulesCatalog.resolveActiveModules(remote, listOf(wsExtra))
-        assertEquals(listOf("hand-monitor", "future-mod", "extra-tool", "original-artwork"), resolved.map { it.id })
-        assertEquals("实验功能", resolved[1].group)
-        assertEquals("扩展功能", resolved[2].group)
-        assertEquals("操作与画面", resolved[3].group)
+        assertEquals(listOf("hand-monitor", "party-detector", "future-mod", "extra-tool", "original-artwork"), resolved.map { it.id })
+        assertEquals("实验功能", resolved[2].group)
+        assertEquals("扩展功能", resolved[3].group)
+        assertEquals("操作与画面", resolved[4].group)
         assertEquals(listOf("全部", "对局信息", "实验功能", "扩展功能", "操作与画面"), OfficialModulesCatalog.groupsFor(resolved))
-        assertEquals("hand-monitor,future-mod,extra-tool,original-artwork", OfficialModulesCatalog.idsCsv(resolved))
+        assertEquals("hand-monitor,party-detector,future-mod,extra-tool,original-artwork", OfficialModulesCatalog.idsCsv(resolved))
     }
 
     @Test
     fun csvSerializerDeduplicatesAndRejectsTraversal() {
         val fullCsv = OfficialModulesCatalog.allIdsCsv()
-        assertEquals(21, fullCsv.split(",").size)
+        assertEquals(31, fullCsv.split(",").size)
         assertEquals(
             "hand-monitor,game-speed",
             OfficialModulesCatalog.toSafeCsv(listOf(" hand-monitor ", "../evil", "HAND-MONITOR", "game-speed")),
