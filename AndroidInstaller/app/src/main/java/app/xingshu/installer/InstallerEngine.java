@@ -586,7 +586,8 @@ final class InstallerEngine {
             || line.contains("RoleInfo")
             || line.contains("11000")
             || line.contains("feimogames")
-            || line.contains("com.feimo.");
+            || line.contains("com.feimo.")
+            || line.contains("com.jxpd.");
     }
 
     private static Map<String, String> findRunningCandidatePids(String psOut) {
@@ -1009,6 +1010,7 @@ final class InstallerEngine {
                 if (!pluginsDir.isDirectory() && !pluginsDir.mkdirs()) {
                     throw new IOException("无法创建游戏插件目录：" + pluginsDir.getAbsolutePath());
                 }
+                ensureWorldReadableTreeUpTo(pluginsDir, filesRoot);
                 String canonPluginsRoot = pluginsDir.getCanonicalPath() + File.separator;
 
                 List<Map.Entry<String, File>> stagedPluginFiles = new ArrayList<>(pluginEntryNames.size());
@@ -1075,8 +1077,10 @@ final class InstallerEngine {
                             if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
                                 throw new IOException("无法创建插件子目录：" + parent.getAbsolutePath());
                             }
+                            ensureWorldReadableTreeUpTo(parent, filesRoot);
                         }
                         copy(item.getValue(), target);
+                        ensureWorldReadableWritableFile(target);
                         pluginRollbacks.add(new AppliedBundleRollback(target, rbFile, existed, null));
                         installedPluginRels.add(rel);
                     }
@@ -1538,6 +1542,8 @@ final class InstallerEngine {
             }
 
             File disabledDir = new File(filesRoot, ".xingshu-mods/disabled-modules");
+            // Self-heal POSIX permissions on xingshu/plugins and .module files (fixes Android 17 / Root umask issues).
+            healPluginsDirectoryPermissions(pluginsDir, filesRoot);
             Map<String, String> officialModules = scanOfficialModulesStatus(pluginsDir, disabledDir);
             File apcFile = new File(filesRoot, "Temp/bootstrap.apc");
             boolean apcEnabled = NativeAntiCensorCodec.readEnabled(apcFile);
@@ -1837,6 +1843,10 @@ final class InstallerEngine {
             if (enable && !pluginsDir.isDirectory() && !pluginsDir.mkdirs()) {
                 throw new IOException("无法创建插件目录：" + pluginsDir.getAbsolutePath());
             }
+            if (enable && pluginsDir.isDirectory()) {
+                ensureWorldReadableDir(pluginsDir.getParentFile());
+                ensureWorldReadableDir(pluginsDir);
+            }
             if (!enable && !disabledDir.isDirectory() && !disabledDir.mkdirs()) {
                 throw new IOException("无法创建停用缓存目录：" + disabledDir.getAbsolutePath());
             }
@@ -1866,6 +1876,8 @@ final class InstallerEngine {
                     if (needsWrite) {
                         writeTextFileAtomic(activeFile, expectedContent);
                         changed++;
+                    } else {
+                        ensureWorldReadableWritableFile(activeFile);
                     }
                     if (disabledFile.isFile()) {
                         disabledFile.delete();
@@ -1988,9 +2000,14 @@ final class InstallerEngine {
     private static void ensureStaticPortraitsModuleEnabled(File filesRoot) {
         try {
             File target = new File(filesRoot, "xingshu/plugins/xingshu.launcher.static-portraits.module");
-            if (target.isFile()) return;
+            if (target.isFile()) {
+                ensureWorldReadableTreeUpTo(target.getParentFile(), filesRoot);
+                ensureWorldReadableWritableFile(target);
+                return;
+            }
             File dir = target.getParentFile();
             if (dir != null && !dir.isDirectory()) dir.mkdirs();
+            ensureWorldReadableTreeUpTo(dir, filesRoot);
             writeTextFileAtomic(target, "xingshu-module-v1:static-portraits\n");
         } catch (Exception ignored) { }
     }
@@ -2066,6 +2083,7 @@ final class InstallerEngine {
                 if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
                     throw new IOException("无法创建插件目录：" + parent.getAbsolutePath());
                 }
+                ensureWorldReadableTreeUpTo(parent, filesRoot);
                 writeBytesAtomic(outFile, payloadBytes);
                 writtenTargets.add(targetRel);
             }
@@ -2111,6 +2129,7 @@ final class InstallerEngine {
             copy(tmp, target);
             tmp.delete();
         }
+        ensureWorldReadableWritableFile(target);
     }
 
     static ZipFile openModZip(File zipFile) throws IOException {
@@ -2270,6 +2289,8 @@ final class InstallerEngine {
                     }
                     out.flush();
                 }
+                ensureWorldReadableTreeUpTo(parent, modImgDir.getParentFile());
+                ensureWorldReadableWritableFile(outFile);
                 extracted.add(rel);
             }
         }
@@ -2377,6 +2398,8 @@ final class InstallerEngine {
                     }
                     out.flush();
                 }
+                ensureWorldReadableTreeUpTo(parent, modImgDir.getParentFile());
+                ensureWorldReadableWritableFile(outFile);
                 extracted.add(rel);
             }
         }
@@ -3320,6 +3343,48 @@ final class InstallerEngine {
         } catch (Exception ignored) { }
     }
 
+    private static void ensureWorldReadableWritableFile(File file) {
+        if (file == null) return;
+        try {
+            file.setReadable(true, false);
+            file.setWritable(true, false);
+        } catch (Exception ignored) { }
+    }
+
+    private static void ensureWorldReadableTreeUpTo(File dir, File stopDir) {
+        if (dir == null) return;
+        String stopPath = null;
+        if (stopDir != null) {
+            try { stopPath = stopDir.getCanonicalPath(); } catch (Exception ignored) { stopPath = stopDir.getAbsolutePath(); }
+        }
+        File cur = dir;
+        for (int depth = 0; depth < 12 && cur != null; depth++) {
+            String curPath;
+            try { curPath = cur.getCanonicalPath(); } catch (Exception ignored) { curPath = cur.getAbsolutePath(); }
+            if (stopPath != null && curPath.equals(stopPath)) break;
+            if (cur.isDirectory()) {
+                ensureWorldReadableDir(cur);
+            }
+            cur = cur.getParentFile();
+        }
+    }
+
+    private static void healPluginsDirectoryPermissions(File pluginsDir, File filesRoot) {
+        if (pluginsDir == null || !pluginsDir.isDirectory()) return;
+        try {
+            ensureWorldReadableTreeUpTo(pluginsDir, filesRoot);
+            File[] files = pluginsDir.listFiles();
+            if (files == null) return;
+            for (File f : files) {
+                if (f.isFile()) {
+                    ensureWorldReadableWritableFile(f);
+                } else if (f.isDirectory()) {
+                    ensureWorldReadableDir(f);
+                }
+            }
+        } catch (Exception ignored) { }
+    }
+
     private static void cleanupSpeedMicroFiles(File filesRoot) {
         if (filesRoot == null) return;
         try { new File(filesRoot, NativeSpeedMicroBundlePatcher.SPEED_DLL_REL).delete(); } catch (Exception ignored) { }
@@ -3761,6 +3826,7 @@ final class InstallerEngine {
             copy(tmp, target);
             tmp.delete();
         }
+        ensureWorldReadableWritableFile(target);
     }
 
     private void checkGame(String pkg, GamePackageCatalog.ChannelMeta meta, CoreRuntimeSpec spec) throws Exception {
@@ -3779,8 +3845,15 @@ final class InstallerEngine {
     }
 
     private boolean running(String pkg) throws Exception {
+        Pattern pat = Pattern.compile("(?m)(?:^|\\s)" + Pattern.quote(pkg) + "(?::[^\\s]+)?(?:\\s|$)");
         String ps = command("/system/bin/ps", "-A");
-        return Pattern.compile("(?m)\\s" + Pattern.quote(pkg) + "(?::[^\\s]+)?\\s*$").matcher(ps).find();
+        if (pat.matcher(ps).find()) return true;
+        // Android 17+ / certain toybox builds may truncate ps -A NAME column to 15-char COMM;
+        // cross-check full ARGS and pidof so backgrounded games are never missed.
+        String psArgs = commandBestEffort(131072, "/system/bin/ps", "-A", "-o", "ARGS");
+        if (!psArgs.isEmpty() && pat.matcher(psArgs).find()) return true;
+        String pids = commandBestEffort(4096, "/system/bin/pidof", pkg).trim();
+        return !pids.isEmpty() && Pattern.compile("\\b\\d+\\b").matcher(pids).find();
     }
 
     private static String command(String... args) throws Exception {

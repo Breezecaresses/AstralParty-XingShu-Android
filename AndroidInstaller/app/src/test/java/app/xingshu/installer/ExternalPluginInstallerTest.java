@@ -269,4 +269,30 @@ public final class ExternalPluginInstallerTest {
         assertNull(InstallerEngine.sanitizePluginRelative("../escape/Evil.dll"));
         assertNull(InstallerEngine.sanitizePluginRelative("xingshu/Evil.dll"));
     }
+
+    @Test
+    public void officialModulesAreReadableAndShizukuServiceSupportsNoArgFallback() throws Exception {
+        File filesRoot = tmp.newFolder("files-modperm");
+        File backups = tmp.newFolder("backups-modperm");
+        File pluginsDir = new File(filesRoot, "xingshu/plugins");
+        File disabledDir = new File(filesRoot, ".xingshu-mods/disabled-modules");
+
+        Map<String, Object> resp = MiniJson.parseObject(
+            InstallerEngine.applyOfficialModulesToDirs(pluginsDir, disabledDir, "game-speed,action-guard", true, false));
+        assertEquals(Boolean.TRUE, resp.get("ok"));
+        File gs = new File(pluginsDir, "xingshu.launcher.game-speed.module");
+        assertTrue(gs.isFile());
+        assertTrue(gs.canRead());
+        assertEquals("xingshu-module-v1:game-speed\n", new String(readBytes(gs), StandardCharsets.UTF_8));
+
+        InstallerEngine engine = new InstallerEngine();
+        Map<String, Object> listed = MiniJson.parseObject(engine.listInstalledModsForRoot(filesRoot, backups));
+        assertEquals(Boolean.TRUE, listed.get("ok"));
+        assertEquals(2L, MiniJson.longField(listed, "activeModuleCount", 0L));
+
+        // Verify Shizuku transport classes and constructors stay intact for Android 15-17 / HyperOS fallback.
+        assertNotNull(InstallerService.class.getConstructor());
+        assertNotNull(InstallerService.class.getConstructor(android.content.Context.class));
+        assertTrue(IInstaller.class.isAssignableFrom(ShizukuShellInstaller.class));
+    }
 }

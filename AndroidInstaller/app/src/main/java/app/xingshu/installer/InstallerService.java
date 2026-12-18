@@ -10,12 +10,58 @@ public final class InstallerService extends IInstaller.Stub {
     private final int ownerUid;
     private final InstallerEngine engine = new InstallerEngine();
 
+    public InstallerService() {
+        ownerUid = resolveOwnerUidFromPackageManager(null);
+    }
+
     public InstallerService(Context context) {
-        ownerUid = context.getApplicationInfo().uid;
+        ownerUid = resolveOwnerUidFromPackageManager(context);
+    }
+
+    private static int resolveOwnerUidFromPackageManager(Context context) {
+        if (context != null) {
+            try {
+                if (BuildConfig.APPLICATION_ID.equals(context.getPackageName())) {
+                    return context.getApplicationInfo().uid;
+                }
+            } catch (Throwable ignored) { }
+            try {
+                return context.getPackageManager().getApplicationInfo(BuildConfig.APPLICATION_ID, 0).uid;
+            } catch (Throwable ignored) { }
+            try {
+                return context.getApplicationInfo().uid;
+            } catch (Throwable ignored) { }
+        }
+        try {
+            Process p = new ProcessBuilder("/system/bin/dumpsys", "package", BuildConfig.APPLICATION_ID)
+                .redirectErrorStream(true)
+                .start();
+            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+            try (InputStream in = p.getInputStream()) {
+                byte[] b = new byte[4096];
+                int n;
+                while ((n = in.read(b)) != -1) buf.write(b, 0, n);
+            }
+            p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+            String out = buf.toString("UTF-8");
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\b(?:userId|appId)=(\\d+)\\b").matcher(out);
+            if (m.find()) {
+                return Integer.parseInt(m.group(1));
+            }
+        } catch (Throwable ignored) { }
+        return -1;
     }
 
     private void caller() {
-        if (Binder.getCallingUid() != ownerUid) throw new SecurityException("调用方不匹配");
+        int callingUid = Binder.getCallingUid();
+        if (ownerUid > 0) {
+            if (callingUid != ownerUid) throw new SecurityException("调用方不匹配");
+            return;
+        }
+        // Fallback when Shizuku spawned without package context: allow only shell/root/same-uid self calls.
+        if (callingUid != 2000 && callingUid != 0 && callingUid != android.os.Process.myUid()) {
+            throw new SecurityException("调用方不匹配");
+        }
     }
 
     @Override

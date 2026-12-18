@@ -799,20 +799,63 @@ private fun ShizukuAuthCard(controller: AppController) {
         ) {
             Text("Shizuku 服务授权", style = MaterialTheme.typography.titleMedium)
             Text(
-                text = if (controller.useShizuku && controller.remoteBinder != null) {
-                    "Shizuku 特权服务已连接。"
-                } else {
-                    "如果你已经在系统后台启动了 Shizuku，可直接一键绑定。"
+                text = when {
+                    controller.useShizuku && controller.remoteBinder != null ->
+                        "Shizuku 特权服务已连接${if (controller.shizukuModeLabel.isNotBlank()) "（${controller.shizukuModeLabel}）" else ""}。"
+                    controller.shizukuBinderAlive ->
+                        "已检测到后台 Shizuku 服务在线，点击下方按钮一键授权连接（兼容 HyperOS / Android 15–17 直连回退）。"
+                    else ->
+                        "如果你已经在系统后台启动了 Shizuku，可直接一键绑定；小窗模式下若未弹出授权窗建议切回全屏操作。"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            FilledTonalButton(
-                onClick = { controller.connectShizuku() },
-                enabled = !controller.busy && !controller.bindingShizuku,
+            if (controller.shizukuStatusMessage.isNotBlank()) {
+                Surface(
+                    color = if (controller.shizukuStatusError) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text(
+                        text = controller.shizukuStatusMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (controller.shizukuStatusError) {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+            Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(if (controller.bindingShizuku) "正在绑定 Shizuku…" else "连接 Shizuku 服务")
+                FilledTonalButton(
+                    onClick = { controller.connectShizuku() },
+                    enabled = !controller.busy && !controller.bindingShizuku,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        when {
+                            controller.bindingShizuku -> "正在连接 Shizuku…"
+                            controller.useShizuku && controller.remoteBinder != null -> "重新检查 Shizuku"
+                            else -> "连接 Shizuku 服务"
+                        }
+                    )
+                }
+                if (controller.shizukuInstalled && !(controller.useShizuku && controller.remoteBinder != null)) {
+                    OutlinedButton(
+                        onClick = { controller.openShizukuApp() },
+                        enabled = !controller.busy,
+                    ) {
+                        Text("打开 Shizuku")
+                    }
+                }
             }
         }
     }

@@ -14,7 +14,9 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.OpenableColumns
@@ -53,6 +55,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.regex.Pattern
 import javax.net.ssl.HttpsURLConnection
 
@@ -220,6 +223,15 @@ internal class AppController(private val activity: Activity) {
     var useShizuku by mutableStateOf(false)
     var bindingShizuku by mutableStateOf(false)
     var remoteBinder by mutableStateOf<IInstaller?>(null)
+    var shizukuStatusMessage by mutableStateOf("")
+    var shizukuStatusError by mutableStateOf(false)
+    var shizukuModeLabel by mutableStateOf("")
+    var shizukuInstalled by mutableStateOf(false)
+    var shizukuBinderAlive by mutableStateOf(false)
+    private var shizukuShellInstaller: ShizukuShellInstaller? = null
+    private val shizukuBindGeneration = AtomicInteger(0)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingShizukuTimeout: Runnable? = null
     private var localAdb: LocalAdbInstaller? = null
     var adbConnected by mutableStateOf(false)
     var connectedHost by mutableStateOf("127.0.0.1")
@@ -380,23 +392,47 @@ internal class AppController(private val activity: Activity) {
         .version(BuildConfig.VERSION_CODE)
 
     private val shizukuReceived = Shizuku.OnBinderReceivedListener {
-        activity.runOnUiThread { appendLog("检测到 Shizuku 服务在线。") }
+        activity.runOnUiThread {
+            shizukuBinderAlive = safeShizukuPing()
+            if (shizukuBinderAlive && shizukuStatusError && remoteBinder == null) {
+                shizukuStatusError = false
+                shizukuStatusMessage = "已检测到 Shizuku 服务在线，可点击下方按钮连接。"
+            }
+            appendLog("检测到 Shizuku 服务在线。")
+        }
     }
 
     private val shizukuDead = Shizuku.OnBinderDeadListener {
         activity.runOnUiThread {
+            cancelShizukuBindTimeout()
+            shizukuBindGeneration.incrementAndGet()
+            try { shizukuShellInstaller?.close() } catch (_: Throwable) {}
+            shizukuShellInstaller = null
             remoteBinder = null
             lastShizukuSpecJson = null
             bindingShizuku = false
+            shizukuBinderAlive = false
+            shizukuModeLabel = ""
+            if (useShizuku) {
+                shizukuStatusError = true
+                shizukuStatusMessage = "Shizuku 服务连接已断开，请确认 Shizuku 正在后台运行后重新连接。"
+            }
             appendLog("Shizuku 服务连接已断开。")
         }
     }
 
     private val shizukuPermissionListener = Shizuku.OnRequestPermissionResultListener { _, result ->
         activity.runOnUiThread {
+            if (disposed) return@runOnUiThread
             if (result == PackageManager.PERMISSION_GRANTED) {
+                shizukuStatusError = false
+                shizukuStatusMessage = "Shizuku 已授予权限，正在建立特权通道…"
                 connectShizuku()
             } else {
+                bindingShizuku = false
+                useShizuku = false
+                shizukuStatusError = true
+                shizukuStatusMessage = "未授予 Shizuku 权限，请打开 Shizuku →「已授权应用」开启星枢启动器后重试。"
                 toast("未授予 Shizuku 权限，请在 Shizuku 应用管理中允许星枢。")
             }
         }
@@ -404,19 +440,35 @@ internal class AppController(private val activity: Activity) {
 
     private val shizukuConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            remoteBinder = IInstaller.Stub.asInterface(binder)
-            lastShizukuSpecJson = null
-            useShizuku = true
-            bindingShizuku = false
-            appendLog("Shizuku 授权通道已就绪。")
-            scanPackagesAndInspect()
-            refreshInstalledModsAsync()
+            activity.runOnUiThread {
+                if (disposed) return@runOnUiThread
+                val current = remoteBinder
+                if (current is ShizukuShellInstaller && current.connected() && !bindingShizuku) {
+                    return@runOnUiThread
+                }
+                cancelShizukuBindTimeout()
+                remoteBinder = IInstaller.Stub.asInterface(binder)
+                lastShizukuSpecJson = null
+                useShizuku = true
+                bindingShizuku = false
+                shizukuStatusError = false
+                shizukuModeLabel = "UserService"
+                shizukuStatusMessage = "Shizuku 特权服务已就绪。"
+                showConnectSheet = false
+                appendLog("Shizuku 授权通道已就绪（UserService）。")
+                scanPackagesAndInspect()
+                refreshInstalledModsAsync()
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
-            remoteBinder = null
-            lastShizukuSpecJson = null
-            bindingShizuku = false
+            activity.runOnUiThread {
+                if (remoteBinder is ShizukuShellInstaller) return@runOnUiThread
+                remoteBinder = null
+                lastShizukuSpecJson = null
+                bindingShizuku = false
+                shizukuModeLabel = ""
+            }
         }
     }
 
@@ -470,6 +522,7 @@ internal class AppController(private val activity: Activity) {
             Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
         } catch (_: Throwable) {
         }
+        refreshShizukuEnvironment()
 
         ChannelCaptureStore.addListener(captureStoreListener)
         syncPacketCaptureStateFromStore()
@@ -524,8 +577,13 @@ internal class AppController(private val activity: Activity) {
     fun onResume() {
         syncPacketCaptureStateFromStore()
         refreshRootEnvironment()
+        refreshShizukuEnvironment()
         if (useRoot && rootConnected && rootInstaller?.connected() == false) {
             rootConnected = false
+        }
+        if (useShizuku && remoteBinder is ShizukuShellInstaller && (remoteBinder as ShizukuShellInstaller).connected().not()) {
+            remoteBinder = null
+            shizukuModeLabel = ""
         }
         if (!useRoot && !useShizuku && adbConnected && localAdb?.connected() == false) {
             adbConnected = false
@@ -580,12 +638,16 @@ internal class AppController(private val activity: Activity) {
         }
         val currentLocal = localAdb
         val currentRoot = rootInstaller
-        val shouldUnbindShizuku = remoteBinder != null
+        val currentShizukuShell = shizukuShellInstaller
+        val shouldUnbindShizuku = remoteBinder != null && remoteBinder !is ShizukuShellInstaller
+        cancelShizukuBindTimeout()
+        shizukuBindGeneration.incrementAndGet()
         try {
             Executors.newSingleThreadExecutor().apply {
                 execute {
                     try { currentLocal?.close() } catch (_: Exception) {}
                     try { currentRoot?.close() } catch (_: Exception) {}
+                    try { currentShizukuShell?.close() } catch (_: Exception) {}
                     try {
                         if (shouldUnbindShizuku && Shizuku.pingBinder()) {
                             Shizuku.unbindUserService(shizukuServiceArgs, shizukuConnection, true)
@@ -963,35 +1025,165 @@ internal class AppController(private val activity: Activity) {
 
     // ---- Root, Shizuku & Wireless ADB ----
 
+    private fun safeShizukuPing(): Boolean = try {
+        Shizuku.pingBinder()
+    } catch (_: Throwable) {
+        false
+    }
+
+    private fun refreshShizukuEnvironment() {
+        shizukuInstalled = try {
+            appContext.packageManager.getPackageInfo("moe.shizuku.privileged.api", 0)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+        shizukuBinderAlive = safeShizukuPing()
+    }
+
+    private fun cancelShizukuBindTimeout() {
+        pendingShizukuTimeout?.let { mainHandler.removeCallbacks(it) }
+        pendingShizukuTimeout = null
+    }
+
+    fun openShizukuApp() {
+        try {
+            val intent = appContext.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+            if (intent != null) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                activity.startActivity(intent)
+                return
+            }
+        } catch (_: Exception) {
+        }
+        toast("未找到已安装的 Shizuku 应用。")
+    }
+
     fun connectShizuku() {
         if (busy || bindingShizuku) return
+        refreshShizukuEnvironment()
         useRoot = false
         rootConnected = false
         prefs.edit().putBoolean("preferRootMode", false).apply()
         useShizuku = true
         try {
-            if (!Shizuku.pingBinder()) {
+            if (!safeShizukuPing()) {
                 useShizuku = false
-                toast("未检测到 Shizuku 服务运行，可打开 Shizuku 后重试或改用无线调试。")
+                shizukuStatusError = true
+                shizukuStatusMessage = if (shizukuInstalled) {
+                    "未收到 Shizuku 服务信号。若你刚启动 Shizuku，请彻底划掉并重开星枢启动器；也可点下方「打开 Shizuku」确认已显示「Shizuku 正在运行」。"
+                } else {
+                    "未检测到 Shizuku 服务运行，请先安装并启动 Shizuku，或改用上方「本机无线调试」。"
+                }
+                toast(shizukuStatusMessage)
+                return
+            }
+            if (Shizuku.isPreV11()) {
+                useShizuku = false
+                shizukuStatusError = true
+                shizukuStatusMessage = "当前 Shizuku 版本过低（低于 v11），请升级 Shizuku 后重试。"
+                toast(shizukuStatusMessage)
                 return
             }
             if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                val rationale = try { Shizuku.shouldShowRequestPermissionRationale() } catch (_: Throwable) { false }
+                shizukuStatusError = false
+                shizukuStatusMessage = if (rationale) {
+                    "你此前拒绝了 Shizuku 授权，请点击下方「打开 Shizuku」→「已授权应用」开启星枢启动器后返回重试。"
+                } else {
+                    "正在请求 Shizuku 授权，请在弹窗中点「始终允许」；若小窗模式下未弹出授权窗，请切回全屏或点击「打开 Shizuku」手动允许星枢。"
+                }
                 Shizuku.requestPermission(1)
                 return
             }
             val current = remoteBinder
-            if (current != null) {
+            if (current != null && (current !is ShizukuShellInstaller || current.connected())) {
+                shizukuStatusError = false
+                shizukuStatusMessage = "Shizuku 已连接（${shizukuModeLabel.ifBlank { "特权服务" }}）。"
+                showConnectSheet = false
                 scanPackagesAndInspect()
                 refreshInstalledModsAsync()
-            } else {
-                bindingShizuku = true
-                Shizuku.bindUserService(shizukuServiceArgs, shizukuConnection)
-                appendLog("正在绑定 Shizuku 特权服务…")
+                return
             }
-        } catch (e: Exception) {
+
+            val gen = shizukuBindGeneration.incrementAndGet()
+            bindingShizuku = true
+            shizukuStatusError = false
+            shizukuStatusMessage = "正在绑定 Shizuku 特权服务…"
+            appendLog("正在绑定 Shizuku 特权服务…")
+
+            // On HyperOS / Android 15–17, Shizuku UserService (LoadedApk) may hang without firing
+            // onServiceConnected; automatically fall back to direct Shizuku shell transport after 3s.
+            cancelShizukuBindTimeout()
+            val timeoutTask = Runnable {
+                if (disposed || gen != shizukuBindGeneration.get() || !bindingShizuku) return@Runnable
+                appendLog("Shizuku UserService 响应超时，正在自动切换至 Shizuku 直连模式…")
+                shizukuStatusMessage = "UserService 响应超时，正在切换至 Shizuku 直连模式…"
+                try {
+                    if (safeShizukuPing()) {
+                        Shizuku.unbindUserService(shizukuServiceArgs, shizukuConnection, false)
+                    }
+                } catch (_: Throwable) {
+                }
+                connectShizukuShellFallback(gen)
+            }
+            pendingShizukuTimeout = timeoutTask
+            mainHandler.postDelayed(timeoutTask, 3000L)
+
+            try {
+                Shizuku.bindUserService(shizukuServiceArgs, shizukuConnection)
+            } catch (bindErr: Throwable) {
+                cancelShizukuBindTimeout()
+                appendLog("Shizuku UserService 启动异常（${bindErr.message}），自动切换至直连模式…")
+                shizukuStatusMessage = "正在切换至 Shizuku 直连模式…"
+                connectShizukuShellFallback(gen)
+            }
+        } catch (e: Throwable) {
+            cancelShizukuBindTimeout()
             bindingShizuku = false
             useShizuku = false
-            toast("Shizuku 绑定失败：${e.message}")
+            shizukuStatusError = true
+            shizukuStatusMessage = "Shizuku 绑定失败：${e.message ?: e.javaClass.simpleName}"
+            toast(shizukuStatusMessage)
+        }
+    }
+
+    private fun connectShizukuShellFallback(gen: Int) {
+        worker.execute {
+            try {
+                val shell = shizukuShellInstaller ?: ShizukuShellInstaller(appContext).also { shizukuShellInstaller = it }
+                shell.connect()
+                val uid = shell.resolvedUid()
+                activity.runOnUiThread {
+                    if (disposed || gen != shizukuBindGeneration.get()) return@runOnUiThread
+                    cancelShizukuBindTimeout()
+                    remoteBinder = shell
+                    lastShizukuSpecJson = null
+                    useShizuku = true
+                    bindingShizuku = false
+                    shizukuStatusError = false
+                    shizukuModeLabel = "直连模式 (UID $uid)"
+                    shizukuStatusMessage = "Shizuku 授权已就绪（直连模式 · UID $uid）。"
+                    showConnectSheet = false
+                    appendLog("Shizuku 直连授权通道已就绪（UID=$uid）。")
+                    toast("Shizuku 已连接（直连模式）")
+                    scanPackagesAndInspect()
+                    refreshInstalledModsAsync()
+                }
+            } catch (e: Throwable) {
+                activity.runOnUiThread {
+                    if (disposed || gen != shizukuBindGeneration.get()) return@runOnUiThread
+                    cancelShizukuBindTimeout()
+                    bindingShizuku = false
+                    useShizuku = false
+                    shizukuModeLabel = ""
+                    shizukuStatusError = true
+                    val reason = e.message ?: e.javaClass.simpleName
+                    shizukuStatusMessage = "Shizuku 连接未成功：$reason。请打开 Shizuku 确认「已授权应用」中已允许星枢（建议退出小窗切回全屏再点连接），或改用上方「本机无线调试」。"
+                    appendLog("Shizuku 直连模式失败：$reason")
+                    toast("Shizuku 连接失败：$reason")
+                }
+            }
         }
     }
 
@@ -4250,10 +4442,12 @@ internal class AppController(private val activity: Activity) {
         appendLine("已发现渠道数：${channels.size}")
         appendLine("授权通道：${when {
             useRoot -> "Root(su=${rootBinaryDetected}, connected=$rootConnected)"
-            useShizuku -> "Shizuku(${remoteBinder != null})"
+            useShizuku -> "Shizuku(${remoteBinder != null}, mode=${shizukuModeLabel.ifBlank { "none" }}, ping=${safeShizukuPing()})"
             else -> "LocalADB($adbConnected)"
         }}")
-        appendLine("已开启官方模组数：${officialModules.count { officialModuleStates[it.id] == "enabled" }} / ${officialModules.size}" +
+        val enabledIds = officialModules.filter { officialModuleStates[it.id] == "enabled" }.map { it.id }
+        appendLine("已开启官方模组数：${enabledIds.size} / ${officialModules.size}" +
+            (if (enabledIds.isNotEmpty()) "（${enabledIds.joinToString(",")}）" else "") +
             if (legacyModuleIds.isNotEmpty()) "（另有旧版残留：${legacyModuleIds.joinToString(",")}）" else "")
         if (lastResultText.isNotBlank()) {
             appendLine()

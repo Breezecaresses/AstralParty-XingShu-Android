@@ -983,23 +983,60 @@ private fun ShizukuGuideSection(controller: AppController) {
             )
             NumberedGuideRow(1, "先安装并打开 Shizuku 应用，在 Shizuku 内完成「通过无线调试启动」（同样建议分屏操作）。")
             NumberedGuideRow(2, "确认 Shizuku 首页显示「Shizuku 正在运行」。")
-            NumberedGuideRow(3, "回到这里点击下方按钮，在弹窗中选择「始终允许」。")
-            Button(
-                onClick = { controller.connectShizuku() },
-                enabled = !controller.busy && !controller.bindingShizuku,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 46.dp),
-                shape = RoundedCornerShape(14.dp),
-            ) {
-                Text(
-                    text = when {
-                        controller.useShizuku && controller.remoteBinder != null -> "Shizuku 已连接 · 重新检查"
-                        controller.bindingShizuku -> "正在绑定 Shizuku…"
-                        else -> "授权 Shizuku"
+            NumberedGuideRow(3, "回到这里点击下方按钮，在弹窗中选择「始终允许」（若小窗下未弹窗，建议切全屏或打开 Shizuku 手动允许星枢）。")
+            if (controller.shizukuStatusMessage.isNotBlank()) {
+                Surface(
+                    color = if (controller.shizukuStatusError) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer
                     },
-                    fontWeight = FontWeight.Bold,
-                )
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = controller.shizukuStatusMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (controller.shizukuStatusError) {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = { controller.connectShizuku() },
+                    enabled = !controller.busy && !controller.bindingShizuku,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 46.dp),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Text(
+                        text = when {
+                            controller.useShizuku && controller.remoteBinder != null -> "Shizuku 已连接 · 重新检查"
+                            controller.bindingShizuku -> "正在连接 Shizuku…"
+                            else -> "授权 Shizuku"
+                        },
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                if (controller.shizukuInstalled && !(controller.useShizuku && controller.remoteBinder != null)) {
+                    OutlinedButton(
+                        onClick = { controller.openShizukuApp() },
+                        enabled = !controller.busy,
+                        modifier = Modifier.heightIn(min = 46.dp),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text("打开 Shizuku")
+                    }
+                }
             }
         }
     }
