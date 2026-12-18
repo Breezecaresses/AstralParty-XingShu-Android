@@ -767,12 +767,46 @@ final class InstallerEngine {
     }
 
     private static final int MAX_MOD_ENTRIES = 4000;
+    private static final int MAX_PLUGIN_ENTRIES = 256;
     private static final long MAX_MOD_UNPACKED_BYTES = 1024L * 1024L * 1024L;
+    private static final long MAX_PLUGIN_UNPACKED_BYTES = 256L * 1024L * 1024L;
+    private static final long MAX_SINGLE_PLUGIN_DLL_BYTES = 32L * 1024L * 1024L;
     private static final long MAX_SINGLE_MOD_BUNDLE_BYTES = 256L * 1024L * 1024L;
     private static final Pattern XSPKG_MODULE_TARGET_PATTERN = Pattern.compile(
         "^xingshu/plugins/xingshu\\.launcher\\.[a-z0-9-]{1,64}\\.module$"
     );
     private static final Pattern HEX32_PATTERN = Pattern.compile("^[0-9a-fA-F]{32}$");
+    private static final String[] RESERVED_PLUGIN_DLL_PREFIXES = new String[] {
+        "XingShu.Runtime",
+        "XingShu.live2d",
+        "XingShu.spine",
+        "XingShu.dynamic",
+        "AstralParty.",
+        "Assembly-CSharp",
+        "UnityEngine",
+        "Unity.",
+        "System",
+        "mscorlib",
+        "FairyGUI",
+        "Google.",
+        "Newtonsoft.",
+        "HybridCLR",
+        "DOTween",
+        "UniTask",
+        "EasySave3",
+        "spine-",
+        "Cinemachine",
+    };
+    private static final Set<String> ALLOWED_PLUGIN_EXTS = Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
+        ".dll", ".mp3", ".ogg", ".wav", ".m4a", ".flac",
+        ".png", ".jpg", ".jpeg", ".webp",
+        ".json", ".txt", ".ini", ".cfg", ".xml", ".bytes", ".ttf", ".otf", ".md"
+    )));
+    private static final Set<String> FORBIDDEN_PLUGIN_EXTS = Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
+        ".exe", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jse", ".wsf",
+        ".msi", ".msp", ".sh", ".so", ".dex", ".apk", ".jar",
+        ".scr", ".com", ".pif", ".lnk", ".module"
+    )));
 
     String installModPack(String packageName, String metaJson, InputStream modZip) {
         File stagedZip = null;
@@ -923,7 +957,184 @@ final class InstallerEngine {
                 resp.put("fileCount", installedFiles.size());
                 resp.put("modImgCount", 0);
                 resp.put("bundleCount", 0);
+                resp.put("pluginCount", 0);
                 resp.put("modImgDir", new File(filesRoot, "xingshu/plugins").getAbsolutePath());
+                return MiniJson.stringify(resp);
+            }
+
+            // Community external C# plugin archive (.dll + companion assets -> xingshu/plugins/<PluginDir>/)
+            Map<String, String> pluginEntryNames;
+            try (ZipFile pluginScanZip = openModZip(stagedZip)) {
+                pluginEntryNames = collectPluginArchiveEntries(pluginScanZip, modId);
+            }
+            if (!pluginEntryNames.isEmpty() || "plugin_mod".equalsIgnoreCase(requestedKind)) {
+                if (pluginEntryNames.isEmpty()) {
+                    throw new IOException("压缩包中未检测到有效的星枢外部插件 (.dll)");
+                }
+                if (gameRunning) {
+                    throw new IOException("游戏仍在运行，请先彻底退出游戏后再安装或更新外部插件。");
+                }
+
+                File existingPluginReceipt = new File(receiptsDir, modId + ".json");
+                Set<String> prevPluginFiles = new LinkedHashSet<>();
+                if (existingPluginReceipt.isFile()) {
+                    try {
+                        Map<String, Object> oldRec = MiniJson.parseObject(readUtf8File(existingPluginReceipt, 2 * 1024 * 1024));
+                        if ("plugin_mod".equalsIgnoreCase(MiniJson.stringField(oldRec, "installKind"))) {
+                            Object rawPrev = oldRec.get("files");
+                            if (rawPrev instanceof List<?>) {
+                                for (Object rf : (List<?>) rawPrev) {
+                                    String safe = sanitizePluginRelative(rf == null ? "" : String.valueOf(rf).replace('\\', '/'));
+                                    if (safe != null) prevPluginFiles.add(safe);
+                                }
+                            }
+                        }
+                    } catch (Exception ignored) { }
+                }
+
+                Map<String, String> otherPluginOwners = collectActivePluginOwners(receiptsDir, modId);
+                for (String rel : pluginEntryNames.keySet()) {
+                    String owner = otherPluginOwners.get(rel.toLowerCase(Locale.ROOT));
+                    if (owner != null) {
+                        throw new IOException("目标插件文件与已安装插件「" + owner + "」冲突（" + rel + "），请先卸载冲突项。");
+                    }
+                }
+
+                stagingDir = new File(new File(backups, "mod-staging"), modId + "-plugin-" + System.nanoTime());
+                if (!stagingDir.isDirectory() && !stagingDir.mkdirs()) {
+                    throw new IOException("无法创建插件临时校验目录");
+                }
+
+                File pluginsDir = new File(filesRoot, "xingshu/plugins");
+                if (!pluginsDir.isDirectory() && !pluginsDir.mkdirs()) {
+                    throw new IOException("无法创建游戏插件目录：" + pluginsDir.getAbsolutePath());
+                }
+                String canonPluginsRoot = pluginsDir.getCanonicalPath() + File.separator;
+
+                List<Map.Entry<String, File>> stagedPluginFiles = new ArrayList<>(pluginEntryNames.size());
+                int dllCount = 0;
+                long totalPluginBytes = 0L;
+                byte[] buf = new byte[65536];
+                try (ZipFile zip = openModZip(stagedZip)) {
+                    int idx = 0;
+                    for (Map.Entry<String, String> pe : pluginEntryNames.entrySet()) {
+                        String rel = pe.getKey();
+                        ZipEntry ze = zip.getEntry(pe.getValue());
+                        if (ze == null || ze.isDirectory()) {
+                            throw new IOException("压缩包缺少插件文件：" + pe.getValue());
+                        }
+                        File target = new File(pluginsDir, rel).getCanonicalFile();
+                        if (!target.getPath().startsWith(canonPluginsRoot)) {
+                            throw new SecurityException("拦截越界插件路径：" + pe.getValue());
+                        }
+                        boolean isDll = rel.toLowerCase(Locale.ROOT).endsWith(".dll");
+                        File stagedFile = new File(stagingDir, "plugin_" + (idx++) + ".bin");
+                        long entryBytes = 0L;
+                        try (InputStream in = zip.getInputStream(ze);
+                             FileOutputStream out = new FileOutputStream(stagedFile)) {
+                            int n;
+                            while ((n = in.read(buf)) != -1) {
+                                entryBytes += n;
+                                totalPluginBytes += n;
+                                if (isDll && entryBytes > MAX_SINGLE_PLUGIN_DLL_BYTES) {
+                                    throw new IOException("单个插件 DLL 超过 32 MB 上限：" + rel);
+                                }
+                                if (totalPluginBytes > MAX_PLUGIN_UNPACKED_BYTES) {
+                                    throw new IOException("插件压缩包解压总大小超出 256 MB 安全上限");
+                                }
+                                out.write(buf, 0, n);
+                            }
+                            out.flush();
+                            try { out.getFD().sync(); } catch (IOException ignored) { }
+                        }
+                        if (isDll) {
+                            validatePluginDllHeader(stagedFile, rel);
+                            dllCount++;
+                        }
+                        stagedPluginFiles.add(new java.util.AbstractMap.SimpleEntry<>(rel, stagedFile));
+                    }
+                }
+                if (dllCount <= 0) {
+                    throw new IOException("压缩包中未检测到有效的星枢插件程序集 (.dll)");
+                }
+
+                List<String> installedPluginRels = new ArrayList<>(stagedPluginFiles.size());
+                List<AppliedBundleRollback> pluginRollbacks = new ArrayList<>();
+                try {
+                    int rbIdx = 0;
+                    for (Map.Entry<String, File> item : stagedPluginFiles) {
+                        String rel = item.getKey();
+                        File target = new File(pluginsDir, rel).getCanonicalFile();
+                        boolean existed = target.isFile();
+                        File rbFile = null;
+                        if (existed) {
+                            rbFile = new File(stagingDir, "prb_" + (rbIdx++) + ".bin");
+                            copy(target, rbFile);
+                        } else {
+                            File parent = target.getParentFile();
+                            if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+                                throw new IOException("无法创建插件子目录：" + parent.getAbsolutePath());
+                            }
+                        }
+                        copy(item.getValue(), target);
+                        pluginRollbacks.add(new AppliedBundleRollback(target, rbFile, existed, null));
+                        installedPluginRels.add(rel);
+                    }
+                } catch (Exception applyErr) {
+                    for (int i = pluginRollbacks.size() - 1; i >= 0; i--) {
+                        AppliedBundleRollback rb = pluginRollbacks.get(i);
+                        try {
+                            if (rb.existedBeforeWrite && rb.rollbackFile != null && rb.rollbackFile.isFile()) {
+                                copy(rb.rollbackFile, rb.target);
+                            } else if (!rb.existedBeforeWrite && rb.target.isFile()) {
+                                rb.target.delete();
+                            }
+                        } catch (Exception ignored) { }
+                    }
+                    throw applyErr;
+                }
+
+                // Clean up stale plugin files from previous version of this same modId
+                if (!prevPluginFiles.isEmpty()) {
+                    Set<String> newRelLower = new LinkedHashSet<>();
+                    for (String nr : installedPluginRels) newRelLower.add(nr.toLowerCase(Locale.ROOT));
+                    for (String oldRel : prevPluginFiles) {
+                        String lowerOld = oldRel.toLowerCase(Locale.ROOT);
+                        if (newRelLower.contains(lowerOld) || otherPluginOwners.containsKey(lowerOld)) continue;
+                        File oldDisk = new File(pluginsDir, oldRel).getCanonicalFile();
+                        if (oldDisk.getPath().startsWith(canonPluginsRoot)) {
+                            if (oldDisk.isFile()) oldDisk.delete();
+                            if (lowerOld.endsWith(".dll")) {
+                                File dis = new File(oldDisk.getPath() + ".disabled");
+                                if (dis.isFile()) dis.delete();
+                            }
+                            pruneEmptyDirsUpTo(oldDisk.getParentFile(), pluginsDir);
+                        }
+                    }
+                }
+
+                Map<String, Object> receipt = new LinkedHashMap<>();
+                receipt.put("id", modId);
+                receipt.put("name", MiniJson.stringField(metaMap, "name"));
+                receipt.put("version", MiniJson.stringField(metaMap, "version"));
+                receipt.put("sha256", expectedSha);
+                receipt.put("installKind", "plugin_mod");
+                receipt.put("installedAt", System.currentTimeMillis());
+                receipt.put("files", installedPluginRels);
+                receipt.put("modImgCount", 0);
+                receipt.put("bundleCount", 0);
+                receipt.put("pluginCount", dllCount);
+                writeTextFileAtomic(existingPluginReceipt, MiniJson.stringify(receipt));
+
+                Map<String, Object> resp = new LinkedHashMap<>();
+                resp.put("ok", Boolean.TRUE);
+                resp.put("modId", modId);
+                resp.put("installKind", "plugin_mod");
+                resp.put("fileCount", installedPluginRels.size());
+                resp.put("modImgCount", 0);
+                resp.put("bundleCount", 0);
+                resp.put("pluginCount", dllCount);
+                resp.put("modImgDir", pluginsDir.getAbsolutePath());
                 return MiniJson.stringify(resp);
             }
 
@@ -965,7 +1176,7 @@ final class InstallerEngine {
             }
 
             if (modImgEntryNames.isEmpty() && bundleEntryNames.isEmpty()) {
-                throw new IOException("压缩包中未检测到可用的 modimg/*.png 贴图或安卓 AssetBundles 资源（__data）");
+                throw new IOException("压缩包中未检测到可用的 modimg/*.png 贴图、星枢外部插件 (.dll) 或安卓 AssetBundles 资源（__data）");
             }
             if (modImgEntryNames.size() > MAX_MOD_ENTRIES) {
                 throw new IOException("Mod 贴图数量超出上限（" + MAX_MOD_ENTRIES + "）");
@@ -1261,13 +1472,16 @@ final class InstallerEngine {
                             if (!AndroidWorkshopClient.isSafeModId(modId)) continue;
                             String kind = MiniJson.stringField(rec, "installKind");
                             boolean isXspkg = "xspkg".equalsIgnoreCase(kind);
-                            List<ModBundleRecord> bundleRecs = isXspkg ? Collections.emptyList() : parseReceiptBundleRecords(rec);
-                            boolean isBundleMod = !isXspkg && ("bundle_mod".equalsIgnoreCase(kind) || !bundleRecs.isEmpty());
+                            boolean isPluginMod = "plugin_mod".equalsIgnoreCase(kind);
+                            List<ModBundleRecord> bundleRecs = (isXspkg || isPluginMod) ? Collections.emptyList() : parseReceiptBundleRecords(rec);
+                            boolean isBundleMod = !isXspkg && !isPluginMod && ("bundle_mod".equalsIgnoreCase(kind) || !bundleRecs.isEmpty());
 
                             int modImgDeclared = 0;
                             int modImgPresent = 0;
+                            int pluginDllCount = (int) MiniJson.longField(rec, "pluginCount", 0L);
                             Object rawFiles = rec.get("files");
                             if (rawFiles instanceof List<?>) {
+                                int scannedDlls = 0;
                                 for (Object rf : (List<?>) rawFiles) {
                                     if (rf == null) continue;
                                     modImgDeclared++;
@@ -1276,12 +1490,23 @@ final class InstallerEngine {
                                         if (isSafeXspkgTarget(rel) && new File(filesRoot, rel).isFile()) {
                                             modImgPresent++;
                                         }
+                                    } else if (isPluginMod) {
+                                        String safePlug = sanitizePluginRelative(rel);
+                                        if (safePlug != null) {
+                                            if (safePlug.toLowerCase(Locale.ROOT).endsWith(".dll")) scannedDlls++;
+                                            if (new File(pluginsDir, safePlug).isFile()) {
+                                                modImgPresent++;
+                                            }
+                                        }
                                     } else {
                                         String safeMod = sanitizeModImgRelative(rel);
                                         if (safeMod != null && new File(modImgDir, safeMod).isFile()) {
                                             modImgPresent++;
                                         }
                                     }
+                                }
+                                if (isPluginMod && pluginDllCount <= 0) {
+                                    pluginDllCount = scannedDlls;
                                 }
                             }
 
@@ -1300,11 +1525,12 @@ final class InstallerEngine {
                             summary.put("name", MiniJson.stringField(rec, "name"));
                             summary.put("version", MiniJson.stringField(rec, "version"));
                             summary.put("sha256", MiniJson.stringField(rec, "sha256"));
-                            summary.put("installKind", isXspkg ? "xspkg" : (isBundleMod ? "bundle_mod" : "modimg"));
+                            summary.put("installKind", isXspkg ? "xspkg" : (isPluginMod ? "plugin_mod" : (isBundleMod ? "bundle_mod" : "modimg")));
                             summary.put("declaredCount", modImgDeclared + bundleDeclared);
                             summary.put("presentCount", modImgPresent + bundlePresent);
-                            summary.put("modImgCount", isXspkg ? 0 : modImgDeclared);
+                            summary.put("modImgCount", (isXspkg || isPluginMod) ? 0 : modImgDeclared);
                             summary.put("bundleCount", bundleDeclared);
+                            summary.put("pluginCount", isPluginMod ? pluginDllCount : 0);
                             mods.add(summary);
                         } catch (Exception ignored) { }
                     }
@@ -1367,9 +1593,13 @@ final class InstallerEngine {
             Map<String, Object> rec = MiniJson.parseObject(readUtf8File(targetReceipt, 2 * 1024 * 1024));
             String kind = MiniJson.stringField(rec, "installKind");
             boolean isXspkg = "xspkg".equalsIgnoreCase(kind);
-            List<ModBundleRecord> bundleRecs = isXspkg ? Collections.emptyList() : parseReceiptBundleRecords(rec);
+            boolean isPluginMod = "plugin_mod".equalsIgnoreCase(kind);
+            List<ModBundleRecord> bundleRecs = (isXspkg || isPluginMod) ? Collections.emptyList() : parseReceiptBundleRecords(rec);
             if (!bundleRecs.isEmpty() && gameRunning) {
                 throw new IOException("游戏仍在运行，请先彻底退出游戏后再卸载含模型/动画的整合包。");
+            }
+            if (isPluginMod && gameRunning) {
+                throw new IOException("游戏仍在运行，请先彻底退出游戏后再卸载外部插件。");
             }
 
             // Restore replaced AssetBundles back to exact vanilla backups (preserving inode!)
@@ -1397,14 +1627,18 @@ final class InstallerEngine {
                     if (!other.isFile() || !other.getName().endsWith(".json") || other.equals(targetReceipt)) continue;
                     try {
                         Map<String, Object> oRec = MiniJson.parseObject(readUtf8File(other, 2 * 1024 * 1024));
-                        boolean oXspkg = "xspkg".equalsIgnoreCase(MiniJson.stringField(oRec, "installKind"));
-                        if (oXspkg != isXspkg) continue;
+                        String oKind = MiniJson.stringField(oRec, "installKind");
+                        boolean oXspkg = "xspkg".equalsIgnoreCase(oKind);
+                        boolean oPlugin = "plugin_mod".equalsIgnoreCase(oKind);
+                        if (oXspkg != isXspkg || oPlugin != isPluginMod) continue;
                         Object oFiles = oRec.get("files");
                         if (oFiles instanceof List<?>) {
                             for (Object rf : (List<?>) oFiles) {
                                 String raw = rf == null ? "" : String.valueOf(rf).replace('\\', '/');
-                                String safe = isXspkg ? (isSafeXspkgTarget(raw) ? raw : null) : sanitizeModImgRelative(raw);
-                                if (safe != null) keepByOthers.add(safe);
+                                String safe = isXspkg
+                                    ? (isSafeXspkgTarget(raw) ? raw : null)
+                                    : (isPluginMod ? sanitizePluginRelative(raw) : sanitizeModImgRelative(raw));
+                                if (safe != null) keepByOthers.add(isPluginMod ? safe.toLowerCase(Locale.ROOT) : safe);
                             }
                         }
                     } catch (Exception ignoredEx) { }
@@ -1413,16 +1647,29 @@ final class InstallerEngine {
 
             Object rawFiles = rec.get("files");
             int removed = 0;
-            File baseDir = isXspkg ? filesRoot : modImgDir;
+            File pluginsDir = new File(filesRoot, "xingshu/plugins");
+            File baseDir = isXspkg ? filesRoot : (isPluginMod ? pluginsDir : modImgDir);
             if (rawFiles instanceof List<?> && baseDir.isDirectory()) {
                 String canonRoot = baseDir.getCanonicalPath() + File.separator;
                 for (Object rf : (List<?>) rawFiles) {
                     String raw = rf == null ? "" : String.valueOf(rf).replace('\\', '/');
-                    String safe = isXspkg ? (isSafeXspkgTarget(raw) ? raw : null) : sanitizeModImgRelative(raw);
-                    if (safe == null || keepByOthers.contains(safe)) continue;
+                    String safe = isXspkg
+                        ? (isSafeXspkgTarget(raw) ? raw : null)
+                        : (isPluginMod ? sanitizePluginRelative(raw) : sanitizeModImgRelative(raw));
+                    String keepKey = (safe != null && isPluginMod) ? safe.toLowerCase(Locale.ROOT) : safe;
+                    if (safe == null || keepByOthers.contains(keepKey)) continue;
                     File disk = new File(baseDir, safe).getCanonicalFile();
-                    if (disk.getPath().startsWith(canonRoot) && disk.isFile() && disk.delete()) {
-                        removed++;
+                    if (disk.getPath().startsWith(canonRoot)) {
+                        if (disk.isFile() && disk.delete()) {
+                            removed++;
+                        }
+                        if (isPluginMod) {
+                            if (safe.toLowerCase(Locale.ROOT).endsWith(".dll")) {
+                                File dis = new File(disk.getPath() + ".disabled");
+                                if (dis.isFile()) dis.delete();
+                            }
+                            pruneEmptyDirsUpTo(disk.getParentFile(), pluginsDir);
+                        }
                     }
                 }
             }
@@ -1431,7 +1678,7 @@ final class InstallerEngine {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("ok", Boolean.TRUE);
             out.put("modId", modId);
-            out.put("installKind", isXspkg ? "xspkg" : (!bundleRecs.isEmpty() ? "bundle_mod" : "modimg"));
+            out.put("installKind", isXspkg ? "xspkg" : (isPluginMod ? "plugin_mod" : (!bundleRecs.isEmpty() ? "bundle_mod" : "modimg")));
             out.put("removedFiles", removed);
             out.put("restoredBundles", restoredBundles);
             out.put("removedBundles", removedBundles);
@@ -2248,7 +2495,8 @@ final class InstallerEngine {
             if (!f.isFile() || !f.getName().endsWith(".json") || f.equals(excludeReceiptFile)) continue;
             try {
                 Map<String, Object> rec = MiniJson.parseObject(readUtf8File(f, 2 * 1024 * 1024));
-                if ("xspkg".equalsIgnoreCase(MiniJson.stringField(rec, "installKind"))) continue;
+                String oKind = MiniJson.stringField(rec, "installKind");
+                if ("xspkg".equalsIgnoreCase(oKind) || "plugin_mod".equalsIgnoreCase(oKind)) continue;
                 Object rawFiles = rec.get("files");
                 if (rawFiles instanceof List<?>) {
                     for (Object rf : (List<?>) rawFiles) {
@@ -2259,6 +2507,287 @@ final class InstallerEngine {
             } catch (Exception ignored) { }
         }
         return keep;
+    }
+
+    static boolean isReservedPluginDllName(String fileName) {
+        if (fileName == null || fileName.isEmpty()) return true;
+        String lower = fileName.toLowerCase(Locale.ROOT);
+        for (String prefix : RESERVED_PLUGIN_DLL_PREFIXES) {
+            if (lower.startsWith(prefix.toLowerCase(Locale.ROOT))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static String extractLowerExtension(String fileName) {
+        if (fileName == null) return "";
+        int dot = fileName.lastIndexOf('.');
+        if (dot < 0 || dot >= fileName.length() - 1) return "";
+        return fileName.substring(dot).toLowerCase(Locale.ROOT);
+    }
+
+    static String sanitizePluginRelative(String rel) {
+        if (rel == null || rel.isEmpty() || rel.length() > 200) return null;
+        if (rel.indexOf('\0') >= 0 || rel.indexOf(':') >= 0
+                || rel.indexOf('\r') >= 0 || rel.indexOf('\n') >= 0) {
+            return null;
+        }
+        String norm = rel.replace('\\', '/');
+        if (norm.startsWith("/") || norm.endsWith("/")) return null;
+        String[] parts = norm.split("/");
+        if (parts.length < 2 || parts.length > 4) return null;
+        for (int i = 0; i < parts.length; i++) {
+            String seg = parts[i];
+            if (seg.isEmpty() || seg.equals(".") || seg.equals("..")
+                    || seg.startsWith("._") || "__MACOSX".equalsIgnoreCase(seg)) {
+                return null;
+            }
+            if (i == 0 && (seg.startsWith(".") || "xingshu".equalsIgnoreCase(seg)
+                    || "disabled-modules".equalsIgnoreCase(seg))) {
+                return null;
+            }
+        }
+        String leaf = parts[parts.length - 1];
+        String ext = extractLowerExtension(leaf);
+        if (ext.isEmpty() || FORBIDDEN_PLUGIN_EXTS.contains(ext) || !ALLOWED_PLUGIN_EXTS.contains(ext)) {
+            return null;
+        }
+        if (".dll".equals(ext)) {
+            // XingShuPluginEngine.CollectCandidateDlls loads xingshu/plugins/*.dll and xingshu/plugins/*/*.dll
+            if (parts.length != 2 || isReservedPluginDllName(leaf)) {
+                return null;
+            }
+        }
+        return String.join("/", parts);
+    }
+
+    private static List<String> splitCleanZipSegments(String rawName) {
+        if (rawName == null || rawName.isEmpty()) return null;
+        if (rawName.indexOf('\0') >= 0 || rawName.indexOf(':') >= 0
+                || rawName.indexOf('\r') >= 0 || rawName.indexOf('\n') >= 0) {
+            return null;
+        }
+        String norm = rawName.replace('\\', '/');
+        if (norm.endsWith("/")) return null;
+        String[] rawParts = norm.split("/");
+        List<String> segs = new ArrayList<>(rawParts.length);
+        for (String seg : rawParts) {
+            if (seg.equals("..") || "__MACOSX".equalsIgnoreCase(seg) || seg.startsWith("._")) {
+                return null;
+            }
+            if (seg.isEmpty() || seg.equals(".")) continue;
+            segs.add(seg);
+        }
+        return segs.isEmpty() ? null : segs;
+    }
+
+    private static String deriveFallbackPluginFolder(List<List<String>> dllSegsList, String modId) {
+        if (dllSegsList != null && !dllSegsList.isEmpty()) {
+            List<String> first = dllSegsList.get(0);
+            String leaf = first.get(first.size() - 1);
+            String stem = leaf.length() > 4 ? leaf.substring(0, leaf.length() - 4) : leaf;
+            String clean = stem.replaceAll("[^A-Za-z0-9._-]", "_");
+            while (clean.startsWith(".")) clean = clean.substring(1);
+            if (!clean.isEmpty() && !"xingshu".equalsIgnoreCase(clean)) {
+                return clean.length() > 64 ? clean.substring(0, 64) : clean;
+            }
+        }
+        String safeId = modId == null ? "CommunityPlugin" : modId.replaceAll("[^A-Za-z0-9._-]", "_");
+        while (safeId.startsWith(".")) safeId = safeId.substring(1);
+        return safeId.isEmpty() ? "CommunityPlugin" : safeId;
+    }
+
+    /**
+     * Scans a community ZIP archive for XingShu Core Engine v2 external plugins (.dll + companion assets)
+     * and normalizes every target path relative to {@code xingshu/plugins/} (always isolated inside a plugin subfolder).
+     * Returns an empty map if the archive contains no {@code .dll} files (allowing modimg/bundle_mod handling).
+     */
+    static Map<String, String> collectPluginArchiveEntries(ZipFile zip, String modId) throws IOException {
+        List<Map.Entry<String, List<String>>> allEntries = new ArrayList<>();
+        List<List<String>> dllSegsList = new ArrayList<>();
+        Enumeration<? extends ZipEntry> scan = zip.entries();
+        int seen = 0;
+        while (scan.hasMoreElements()) {
+            seen++;
+            if (seen > MAX_MOD_ENTRIES * 2) throw new IOException("压缩包内文件过多");
+            ZipEntry entry = scan.nextElement();
+            if (entry.isDirectory()) continue;
+            String raw = entry.getName();
+            if (raw != null && (raw.contains("..") || raw.indexOf('\0') >= 0 || raw.indexOf(':') >= 0)) {
+                throw new SecurityException("拦截非法压缩包路径：" + raw);
+            }
+            List<String> segs = splitCleanZipSegments(raw);
+            if (segs == null) continue;
+            allEntries.add(new java.util.AbstractMap.SimpleEntry<>(raw, segs));
+            String leaf = segs.get(segs.size() - 1);
+            if (leaf.toLowerCase(Locale.ROOT).endsWith(".dll")) {
+                dllSegsList.add(segs);
+            }
+        }
+        if (dllSegsList.isEmpty()) {
+            return Collections.emptyMap();
+        }
+
+        for (List<String> dsegs : dllSegsList) {
+            String dllLeaf = dsegs.get(dsegs.size() - 1);
+            if (isReservedPluginDllName(dllLeaf)) {
+                throw new SecurityException("拦截危险插件：禁止覆盖或伪装核心/系统程序集（" + dllLeaf + "）");
+            }
+        }
+
+        // Check if entries are explicitly nested under xingshu/plugins/
+        int explicitPluginsAnchor = -1;
+        for (List<String> dsegs : dllSegsList) {
+            for (int i = 0; i + 1 < dsegs.size(); i++) {
+                if ("xingshu".equalsIgnoreCase(dsegs.get(i)) && "plugins".equalsIgnoreCase(dsegs.get(i + 1))) {
+                    explicitPluginsAnchor = i + 2;
+                    break;
+                }
+            }
+            if (explicitPluginsAnchor >= 0) break;
+        }
+
+        String fallbackFolder = deriveFallbackPluginFolder(dllSegsList, modId);
+        // If not under xingshu/plugins/, determine plugin root folders containing the DLLs
+        Set<String> dllFolderPrefixes = new LinkedHashSet<>();
+        boolean hasRootLevelDll = false;
+        if (explicitPluginsAnchor < 0) {
+            for (List<String> dsegs : dllSegsList) {
+                if (dsegs.size() == 1) {
+                    hasRootLevelDll = true;
+                } else {
+                    // Folder containing the DLL (e.g. "XingShu.LowHpMusic" or "Release/XingShu.LowHpMusic")
+                    String folderKey = String.join("/", dsegs.subList(0, dsegs.size() - 1)).toLowerCase(Locale.ROOT);
+                    dllFolderPrefixes.add(folderKey);
+                }
+            }
+        }
+
+        Map<String, String> mapped = new LinkedHashMap<>();
+        Set<String> seenLowerTargets = new LinkedHashSet<>();
+        for (Map.Entry<String, List<String>> item : allEntries) {
+            String raw = item.getKey();
+            List<String> segs = item.getValue();
+            List<String> relSegs = null;
+
+            if (explicitPluginsAnchor >= 0) {
+                if (segs.size() > explicitPluginsAnchor
+                        && "xingshu".equalsIgnoreCase(segs.get(explicitPluginsAnchor - 2))
+                        && "plugins".equalsIgnoreCase(segs.get(explicitPluginsAnchor - 1))) {
+                    List<String> sub = segs.subList(explicitPluginsAnchor, segs.size());
+                    if (sub.size() == 1) {
+                        relSegs = Arrays.asList(fallbackFolder, sub.get(0));
+                    } else {
+                        relSegs = new ArrayList<>(sub);
+                    }
+                }
+            } else if (hasRootLevelDll && dllFolderPrefixes.isEmpty()) {
+                relSegs = new ArrayList<>(segs.size() + 1);
+                relSegs.add(fallbackFolder);
+                relSegs.addAll(segs);
+            } else {
+                // Match entries inside any discovered plugin folder (strip outer wrapper if any, keep plugin folder name)
+                for (int endIdx = segs.size() - 1; endIdx >= 1; endIdx--) {
+                    String prefixKey = String.join("/", segs.subList(0, endIdx)).toLowerCase(Locale.ROOT);
+                    if (dllFolderPrefixes.contains(prefixKey)) {
+                        relSegs = new ArrayList<>(segs.subList(endIdx - 1, segs.size()));
+                        break;
+                    }
+                }
+                if (relSegs == null && hasRootLevelDll && segs.size() == 1) {
+                    relSegs = Arrays.asList(fallbackFolder, segs.get(0));
+                }
+            }
+
+            if (relSegs == null) {
+                // Loose outer docs outside plugin folder (e.g. root 安装说明.txt) are skipped safely
+                continue;
+            }
+
+            String leaf = relSegs.get(relSegs.size() - 1);
+            String ext = extractLowerExtension(leaf);
+            if (FORBIDDEN_PLUGIN_EXTS.contains(ext)) {
+                throw new SecurityException("安全拦截：社区插件包禁止包含可执行脚本、原生库或官方模块标记（" + leaf + "）");
+            }
+            if (!ALLOWED_PLUGIN_EXTS.contains(ext)) {
+                throw new SecurityException("插件目录包含不支持的文件类型：" + leaf);
+            }
+
+            String rel = sanitizePluginRelative(String.join("/", relSegs));
+            if (rel == null) {
+                throw new SecurityException("插件文件路径不符合安全规范：" + raw);
+            }
+            if (!seenLowerTargets.add(rel.toLowerCase(Locale.ROOT))) {
+                throw new IOException("插件压缩包内包含重复的目标文件：" + rel);
+            }
+            mapped.put(rel, raw);
+            if (mapped.size() > MAX_PLUGIN_ENTRIES) {
+                throw new IOException("社区插件包内文件数超出上限（" + MAX_PLUGIN_ENTRIES + "）");
+            }
+        }
+
+        return mapped;
+    }
+
+    static void validatePluginDllHeader(File file, String displayName) throws IOException {
+        if (file == null || !file.isFile()) {
+            throw new IOException("插件程序集不存在：" + displayName);
+        }
+        long len = file.length();
+        if (len < 128L || len > MAX_SINGLE_PLUGIN_DLL_BYTES) {
+            throw new IOException("插件 DLL 体积异常（" + displayName + "）");
+        }
+        byte[] head = new byte[2];
+        try (FileInputStream in = new FileInputStream(file)) {
+            if (in.read(head) < 2) {
+                throw new IOException("插件 DLL 头部不完整：" + displayName);
+            }
+        }
+        if (head[0] != 'M' || head[1] != 'Z') {
+            throw new IOException("插件 DLL 格式无效（缺少有效 PE/MZ 头）：" + displayName);
+        }
+    }
+
+    private static Map<String, String> collectActivePluginOwners(File receiptsDir, String excludeModId) {
+        Map<String, String> owners = new LinkedHashMap<>();
+        if (receiptsDir == null || !receiptsDir.isDirectory()) return owners;
+        File[] files = receiptsDir.listFiles();
+        if (files == null) return owners;
+        for (File f : files) {
+            if (!f.isFile() || !f.getName().endsWith(".json")) continue;
+            try {
+                Map<String, Object> rec = MiniJson.parseObject(readUtf8File(f, 2 * 1024 * 1024));
+                String id = MiniJson.stringField(rec, "id");
+                if (id.isEmpty() || id.equals(excludeModId)) continue;
+                if (!"plugin_mod".equalsIgnoreCase(MiniJson.stringField(rec, "installKind"))) continue;
+                String name = MiniJson.stringField(rec, "name");
+                String label = name.isEmpty() ? id : name;
+                Object rawFiles = rec.get("files");
+                if (rawFiles instanceof List<?>) {
+                    for (Object rf : (List<?>) rawFiles) {
+                        String safe = sanitizePluginRelative(rf == null ? "" : String.valueOf(rf).replace('\\', '/'));
+                        if (safe != null) owners.putIfAbsent(safe.toLowerCase(Locale.ROOT), label);
+                    }
+                }
+            } catch (Exception ignored) { }
+        }
+        return owners;
+    }
+
+    private static void pruneEmptyDirsUpTo(File dir, File stopExclusive) {
+        if (dir == null || stopExclusive == null) return;
+        try {
+            String stopCanon = stopExclusive.getCanonicalPath();
+            File cur = dir.getCanonicalFile();
+            while (cur != null && cur.isDirectory() && !cur.getPath().equals(stopCanon)
+                    && cur.getPath().startsWith(stopCanon + File.separator)) {
+                String[] list = cur.list();
+                if (list != null && list.length > 0) break;
+                if (!cur.delete()) break;
+                cur = cur.getParentFile();
+            }
+        } catch (IOException ignored) { }
     }
 
     /**

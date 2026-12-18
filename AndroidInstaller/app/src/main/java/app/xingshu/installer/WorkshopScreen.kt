@@ -541,6 +541,13 @@ internal fun WorkshopScreen(controller: AppController) {
             text = {
                 Text(
                     when {
+                        promptMod.isPluginMod() -> {
+                            val verHint = if (promptHasUpdate && promptInstalled != null) {
+                                val oldVer = if (promptInstalled.version.isNotBlank()) "v${promptInstalled.version}" else "旧版"
+                                "检测到新版本（$oldVer -> v${promptMod.version}）。"
+                            } else ""
+                            "${verHint}将下载并通过 SHA-256 与安全白名单校验，自动写入目标渠道 xingshu/plugins/ 独立目录（需安装星枢官方插件 Mod 核心框架并重启游戏生效）；安装前请先彻底退出游戏，随时可在「模组」页一键卸载。"
+                        }
                         promptMod.isBundleMod() -> {
                             val verHint = if (promptMod.versionTitle.isNotBlank()) "（${promptMod.versionTitle}）" else ""
                             "将下载并通过 SHA-256 校验$verHint，先自动备份游戏原版资源，再原位写入模型/动画与立绘文件；安装前请先彻底退出游戏，随时可在「模组」页一键卸载并无损还原原版。"
@@ -552,7 +559,7 @@ internal fun WorkshopScreen(controller: AppController) {
                         promptMod.isXspkgModule() ->
                             "将下载并校验 SHA-256 后写入目标渠道 xingshu/plugins/ 目录（需在「模组」页安装星枢官方插件 Mod 后生效）。"
                         else ->
-                            "将下载并解压 PNG 贴图资源写入目标渠道 modimg/ 目录；可随时在「模组」页一键卸载。"
+                            "将下载并解压资源写入目标渠道游戏目录；可随时在「模组」页一键卸载。"
                     }
                 )
             },

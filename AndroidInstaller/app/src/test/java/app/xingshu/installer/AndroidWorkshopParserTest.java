@@ -186,4 +186,37 @@ public final class AndroidWorkshopParserTest {
         assertEquals(7, res.reactionTotal);
         assertEquals(2, res.reactions.size());
     }
+
+    @Test public void recognizesAndroidCommunityPluginModFromList() throws Exception {
+        String sha = "2f3813a6343c4b3dde5e959ea01caa54e17b277daa68179f47ee53424e8913b7";
+        String listJson = "{"
+            + "\"items\":[{"
+            + "  \"id\":\"xingshu.community.lowhp-music\","
+            + "  \"slug\":\"lowhp-music\","
+            + "  \"name\":\"半血雨爱DJ · 死亡关羽之歌（血线动态配乐插件）\","
+            + "  \"author\":\"抚夏不是拂夏\","
+            + "  \"category\":\"voice_vfx\","
+            + "  \"categoryLabel\":\"语音·特效\","
+            + "  \"version\":\"1.0.0\","
+            + "  \"versionCount\":1,"
+            + "  \"installKind\":\"external_archive\","
+            + "  \"platforms\":[\"STEAM_CN\",\"TAPTAP\",\"BILIBILI\",\"WEGAME\",\"ANDROID_CN\"],"
+            + "  \"platformLabels\":[\"PC · 手机端\"],"
+            + "  \"targetInfo\":\"xingshu/plugins/XingShu.LowHpMusic/（XingShu.LowHpMusic.dll + 双音轨 MP3）\","
+            + "  \"sizeBytes\":10264991,"
+            + "  \"sha256\":\"" + sha + "\","
+            + "  \"downloadUrl\":\"/api/workshop/mods/xingshu.community.lowhp-music/download\","
+            + "  \"downloads\":42"
+            + "}]}";
+        List<String> multi = new ArrayList<>();
+        List<AndroidWorkshopClient.WorkshopMod> mods = AndroidWorkshopClient.parseAllLiveModsFromList(listJson, multi);
+        assertEquals(1, mods.size());
+        assertTrue(multi.isEmpty());
+        AndroidWorkshopClient.WorkshopMod mod = mods.get(0);
+        assertTrue(mod.androidInstallable);
+        assertTrue(mod.isPluginMod());
+        assertFalse(mod.isXspkgModule());
+        assertFalse(mod.isBundleMod());
+        assertEquals("PC · 手机端", mod.platformLabel);
+    }
 }

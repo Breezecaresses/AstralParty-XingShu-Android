@@ -87,9 +87,11 @@ data class InstalledModEntry(
     val presentCount: Int,
     val modImgCount: Int = 0,
     val bundleCount: Int = 0,
+    val pluginCount: Int = 0,
 ) {
     fun isXspkgModule(): Boolean = installKind.equals("xspkg", ignoreCase = true)
     fun isBundleMod(): Boolean = installKind.equals("bundle_mod", ignoreCase = true) || bundleCount > 0
+    fun isPluginMod(): Boolean = installKind.equals("plugin_mod", ignoreCase = true) || pluginCount > 0
 }
 
 data class RuntimeProgressState(
@@ -1775,7 +1777,11 @@ internal class AppController(private val activity: Activity) {
                     if (parsed["ok"] == true) {
                         val restored = MiniJson.longField(parsed, "restoredBundles", 0L)
                         val missing = MiniJson.longField(parsed, "missingBackups", 0L)
+                        val removedKind = MiniJson.stringField(parsed, "installKind")
+                        val removedFiles = MiniJson.longField(parsed, "removedFiles", 0L)
                         val suffix = when {
+                            removedKind.equals("plugin_mod", ignoreCase = true) ->
+                                "（已移除 $removedFiles 个外部插件文件，重启游戏生效）"
                             restored > 0L -> "（已无损还原 $restored 个原版资源包）"
                             missing > 0L -> "（未找到部分原版备份，如资源未恢复可在游戏内点击资源修复）"
                             else -> ""
@@ -2005,12 +2011,17 @@ internal class AppController(private val activity: Activity) {
                         val fileCount = MiniJson.longField(parsed, "fileCount", 0L)
                         val bundleCount = MiniJson.longField(parsed, "bundleCount", 0L)
                         val modImgCount = MiniJson.longField(parsed, "modImgCount", 0L)
-                        val detail = if (bundleCount > 0L && modImgCount > 0L) {
-                            "写入 $modImgCount 张立绘 + $bundleCount 个资源包"
-                        } else if (bundleCount > 0L) {
-                            "替换 $bundleCount 个游戏资源包，已自动备份原版"
-                        } else {
-                            "写入 $fileCount 个文件"
+                        val pluginCount = MiniJson.longField(parsed, "pluginCount", 0L)
+                        val installedKind = MiniJson.stringField(parsed, "installKind")
+                        val detail = when {
+                            installedKind.equals("plugin_mod", ignoreCase = true) || pluginCount > 0L ->
+                                "已写入星枢外部插件目录（$pluginCount 个插件 · 共 $fileCount 项，重启游戏生效）"
+                            bundleCount > 0L && modImgCount > 0L ->
+                                "写入 $modImgCount 张立绘 + $bundleCount 个资源包"
+                            bundleCount > 0L ->
+                                "替换 $bundleCount 个游戏资源包，已自动备份原版"
+                            else ->
+                                "写入 $fileCount 个文件"
                         }
                         toast("本地 Mod 导入成功：$cleanName（$detail）")
                     } else {
@@ -2494,8 +2505,9 @@ internal class AppController(private val activity: Activity) {
                         mod.id, mod.sizeBytes, mod.sizeBytes, 0L,
                         when {
                             mod.isXspkgModule() -> "正在写入并启用官方模块…"
+                            mod.isPluginMod() -> "正在校验并写入星枢外部插件 (xingshu/plugins/)…"
                             mod.isBundleMod() -> "正在校验并原位写入资源包（自动备份原版）…"
-                            else -> "正在解压写入游戏 modimg/…"
+                            else -> "正在解压写入游戏资源目录…"
                         },
                     )
                 }
@@ -2530,12 +2542,18 @@ internal class AppController(private val activity: Activity) {
                     applyListedMods(listJson)
                     if (parsed["ok"] == true) {
                         val fileCount = MiniJson.longField(parsed, "fileCount", 0L)
+                        val installedKind = MiniJson.stringField(parsed, "installKind")
+                        val pluginHint = if (installedKind.equals("plugin_mod", ignoreCase = true)) {
+                            "，需安装星枢核心框架并重启游戏生效"
+                        } else {
+                            ""
+                        }
                         reportSingleWorkshopDownloadAsync(mod.id, mod.versionId, mod.sizeBytes)
                         if (isUpdating) {
                             val verSuffix = if (mod.version.isNotBlank()) " v${mod.version}" else ""
-                            toast("更新成功：${mod.name}$verSuffix（共写入 $fileCount 项）")
+                            toast("更新成功：${mod.name}$verSuffix（共写入 $fileCount 项$pluginHint）")
                         } else {
-                            toast("安装成功：${mod.name}（共写入 $fileCount 项）")
+                            toast("安装成功：${mod.name}（共写入 $fileCount 项$pluginHint）")
                         }
                     } else {
                         toast("${if (isUpdating) "更新" else "安装"}未完成：${MiniJson.stringField(parsed, "error")}")
@@ -4341,6 +4359,7 @@ internal class AppController(private val activity: Activity) {
                             presentCount = MiniJson.longField(m, "presentCount", 0L).toInt(),
                             modImgCount = MiniJson.longField(m, "modImgCount", 0L).toInt(),
                             bundleCount = MiniJson.longField(m, "bundleCount", 0L).toInt(),
+                            pluginCount = MiniJson.longField(m, "pluginCount", 0L).toInt(),
                         )
                     )
                 }

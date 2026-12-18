@@ -68,10 +68,19 @@ final class AndroidWorkshopClient {
             return "xspkg".equalsIgnoreCase(installKind);
         }
 
+        boolean isPluginMod() {
+            if ("plugin_mod".equalsIgnoreCase(installKind)) return true;
+            if (!"external_archive".equalsIgnoreCase(installKind)) return false;
+            return title.contains("星枢插件") || platformLabel.contains("星枢插件")
+                || fileName.toLowerCase(Locale.ROOT).contains("plugin")
+                || notes.contains(".dll");
+        }
+
         String displayChipLabel() {
             if (!title.isEmpty()) return title;
             if (isBundleMod()) return "PE 全量版";
             if (isXspkgModule()) return "官方模块 (.xspkg)";
+            if (isPluginMod()) return "星枢外部插件 (.dll)";
             return "PE 轻量立绘版";
         }
     }
@@ -305,6 +314,17 @@ final class AndroidWorkshopClient {
 
         boolean isBundleMod() {
             return "bundle_mod".equalsIgnoreCase(installKind);
+        }
+
+        boolean isPluginMod() {
+            if ("plugin_mod".equalsIgnoreCase(installKind)) return true;
+            if (!"external_archive".equalsIgnoreCase(installKind)) return false;
+            String tLower = targetInfo.toLowerCase(Locale.ROOT);
+            return tLower.contains("xingshu/plugins/")
+                || tLower.contains(".dll")
+                || versionTitle.contains("星枢插件")
+                || platformLabel.contains("星枢插件")
+                || notes.contains(".dll");
         }
 
         String webDetailUrl() {
