@@ -130,7 +130,7 @@ object OnboardingGuidePolicy {
         WirelessVendorTip(
             brand = "华为 / 荣耀（HarmonyOS / MagicOS）",
             splitGesture = "从屏幕边缘向内滑动停顿呼出侧边栏拖出「悬浮窗」，或在多任务界面右上角开启「分屏」。",
-            extraSetting = "若重启手机后连接断开，只需重新开启「无线调试」总开关后点「一键连接」，无需再次输入配对码。",
+            extraSetting = "支持华为渠道包名 com.jxpd.feimo.huawei；鸿蒙兼容容器手动文件目录为「我的手机/兼容应用数据/android/data/com.jxpd.feimo.huawei/files/」。若重启手机后无线调试断开，重开开关点「一键连接」即可。",
         ),
     )
 }

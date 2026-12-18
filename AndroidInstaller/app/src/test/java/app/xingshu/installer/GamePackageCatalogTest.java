@@ -15,6 +15,7 @@ public class GamePackageCatalogTest {
             + "package:com.feimo.astralparty\n"
             + "package:com.feimo.jxpd.mi\n"
             + "package:com.feimo.astralparty.bilibili\n"
+            + "package:com.jxpd.feimo.huawei\n"
             + "package:com.jxpd.feimo.m4399\n"
             + "package:com.jxpd.feimo.nearme.gamecenter\n"
             + "package:com.feimo.jxpd.vivo\n"
@@ -25,6 +26,7 @@ public class GamePackageCatalogTest {
             "com.feimo.astralparty",
             "com.feimo.jxpd.mi",
             "com.feimo.astralparty.bilibili",
+            "com.jxpd.feimo.huawei",
             "com.jxpd.feimo.m4399",
             "com.jxpd.feimo.nearme.gamecenter",
             "com.feimo.jxpd.vivo",
@@ -32,6 +34,11 @@ public class GamePackageCatalogTest {
         ), found);
         assertEquals("XIAOMI", GamePackageCatalog.classifyPackage("com.feimo.jxpd.mi").platform);
         assertEquals("BILIBILI", GamePackageCatalog.classifyPackage("com.feimo.astralparty.bilibili").platform);
+        assertEquals("HUAWEI", GamePackageCatalog.classifyPackage("com.jxpd.feimo.huawei").platform);
+        assertEquals("华为 / 鸿蒙渠道", GamePackageCatalog.classifyPackage("com.jxpd.feimo.huawei").label);
+        assertEquals("我的手机/兼容应用数据/android/data/com.jxpd.feimo.huawei/files",
+            GamePackageCatalog.harmonyCompatFilesHint("com.jxpd.feimo.huawei"));
+        assertTrue(Arrays.asList(GamePackageCatalog.KNOWN_GAME_PACKAGES).contains("com.jxpd.feimo.huawei"));
         assertEquals("M4399", GamePackageCatalog.classifyPackage("com.jxpd.feimo.m4399").platform);
         assertEquals("OPPO", GamePackageCatalog.classifyPackage("com.jxpd.feimo.nearme.gamecenter").platform);
         assertEquals("OPPO渠道", GamePackageCatalog.classifyPackage("com.jxpd.feimo.nearme.gamecenter").label);

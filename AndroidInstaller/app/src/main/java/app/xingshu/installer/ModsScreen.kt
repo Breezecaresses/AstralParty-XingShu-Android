@@ -284,6 +284,14 @@ internal fun ModsScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("手动替换插件文件（选择本地 __data）", maxLines = 1, softWrap = false)
                     }
+
+                    if (controller.selectedPackageName.contains("huawei", ignoreCase = true)) {
+                        Text(
+                            text = "鸿蒙兼容目录：${GamePackageCatalog.harmonyCompatFilesHint(controller.selectedPackageName)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }

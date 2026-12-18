@@ -15,9 +15,12 @@ final class GamePackageCatalog {
     static final String DEFAULT_PACKAGE = "com.feimo.astralparty";
     static final String[] KNOWN_GAME_PACKAGES = {
         "com.feimo.astralparty",
+        "com.feimo.jxpd",
         "com.feimo.jxpd.mi",
+        "com.jxpd.feimo.mi",
         "com.feimo.astralparty.bilibili",
         "com.feimo.jxpd.bili",
+        "com.jxpd.feimo.huawei",
         "com.feimo.astralparty.huawei",
         "com.feimo.jxpd.huawei",
         "com.jxpd.feimo.nearme.gamecenter",
@@ -30,7 +33,9 @@ final class GamePackageCatalog {
         "com.feimo.jxpd.m4399",
         "com.feimo.astralparty.m4399",
         "com.feimo.jxpd.meizu",
+        "com.jxpd.feimo.meizu",
         "com.feimo.jxpd.honor",
+        "com.jxpd.feimo.honor",
         "com.tencent.tmgp.astralparty",
     };
     private static final Pattern PKG_PATTERN = Pattern.compile("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+");
@@ -68,6 +73,7 @@ final class GamePackageCatalog {
         String lower = pkg.toLowerCase(Locale.ROOT);
         if (lower.startsWith("app.xingshu.") || lower.contains("xingshu")) return false;
         return lower.startsWith("com.feimo.")
+            || lower.startsWith("com.jxpd.")
             || lower.contains("astralparty")
             || lower.contains(".jxpd")
             || lower.endsWith(".jxpd");
@@ -76,17 +82,17 @@ final class GamePackageCatalog {
     static ChannelMeta classifyPackage(String pkg) {
         String clean = isValidPackageName(pkg) ? pkg : DEFAULT_PACKAGE;
         String lower = clean.toLowerCase(Locale.ROOT);
-        if (lower.equals("com.feimo.astralparty")) {
+        if (lower.equals("com.feimo.astralparty") || lower.equals("com.feimo.jxpd")) {
             return new ChannelMeta(clean, "TAPTAP", "TapTap / 官服");
         }
-        if (lower.equals("com.feimo.jxpd.mi") || lower.endsWith(".mi") || lower.contains("xiaomi")) {
+        if (lower.equals("com.feimo.jxpd.mi") || lower.equals("com.jxpd.feimo.mi") || lower.endsWith(".mi") || lower.contains("xiaomi")) {
             return new ChannelMeta(clean, "XIAOMI", "小米渠道");
         }
         if (lower.contains("bili")) {
             return new ChannelMeta(clean, "BILIBILI", "B站 (哔哩哔哩)");
         }
         if (lower.contains("huawei")) {
-            return new ChannelMeta(clean, "HUAWEI", "华为渠道");
+            return new ChannelMeta(clean, "HUAWEI", "华为 / 鸿蒙渠道");
         }
         if (lower.contains("nearme") || lower.contains("oppo")) {
             return new ChannelMeta(clean, "OPPO", "OPPO渠道");
@@ -112,6 +118,12 @@ final class GamePackageCatalog {
     static File filesRoot(String pkg) throws IOException {
         String valid = requireValidPackageName(pkg);
         return new File("/sdcard/Android/data/" + valid + "/files");
+    }
+
+    /** Human-readable HarmonyOS compatible-container path for Huawei / HarmonyOS file manager guidance. */
+    static String harmonyCompatFilesHint(String pkg) {
+        String valid = isValidPackageName(pkg) ? pkg : "com.jxpd.feimo.huawei";
+        return "我的手机/兼容应用数据/android/data/" + valid + "/files";
     }
 
     static File backupRoot(String pkg) throws IOException {
