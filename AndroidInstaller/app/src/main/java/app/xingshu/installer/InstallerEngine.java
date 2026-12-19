@@ -64,6 +64,8 @@ final class InstallerEngine {
             List<String> candidates = GamePackageCatalog.parseThirdPartyPackages(pmOut);
             String psOut = "";
             try { psOut = command("/system/bin/ps", "-A"); } catch (Exception ignored) { }
+            String psArgsOut = commandBestEffort(131072, "/system/bin/ps", "-A", "-o", "PID,ARGS");
+            int selfPid = currentProcessId();
 
             List<Map<String, Object>> items = new ArrayList<>();
             int limit = Math.min(candidates.size(), 32);
@@ -82,8 +84,7 @@ final class InstallerEngine {
                 File filesRoot = GamePackageCatalog.filesRoot(pkg);
                 File catalog = new File(filesRoot, spec.catalogRelativePath);
                 boolean hasCatalog = catalog.isFile();
-                boolean isRunning = Pattern.compile("(?m)\\s" + Pattern.quote(pkg) + "(?::[^\\s]+)?\\s*$")
-                    .matcher(psOut).find();
+                boolean isRunning = isPackageRunning(psOut, psArgsOut, "", pkg, selfPid);
                 String installState = "version_mismatch";
                 String resolvedRel = "";
                 String installedRuntimeVersion = "";
@@ -3845,15 +3846,108 @@ final class InstallerEngine {
     }
 
     private boolean running(String pkg) throws Exception {
-        Pattern pat = Pattern.compile("(?m)(?:^|\\s)" + Pattern.quote(pkg) + "(?::[^\\s]+)?(?:\\s|$)");
         String ps = command("/system/bin/ps", "-A");
-        if (pat.matcher(ps).find()) return true;
         // Android 17+ / certain toybox builds may truncate ps -A NAME column to 15-char COMM;
-        // cross-check full ARGS and pidof so backgrounded games are never missed.
-        String psArgs = commandBestEffort(131072, "/system/bin/ps", "-A", "-o", "ARGS");
-        if (!psArgs.isEmpty() && pat.matcher(psArgs).find()) return true;
+        // cross-check full PID+ARGS (argv[0] only!) and pidof so backgrounded games are never missed,
+        // without ever matching LocalInstallerMain's own command-line arguments.
+        String psArgs = commandBestEffort(131072, "/system/bin/ps", "-A", "-o", "PID,ARGS");
         String pids = commandBestEffort(4096, "/system/bin/pidof", pkg).trim();
-        return !pids.isEmpty() && Pattern.compile("\\b\\d+\\b").matcher(pids).find();
+        return isPackageRunning(ps, psArgs, pids, pkg, currentProcessId());
+    }
+
+    private static int currentProcessId() {
+        try {
+            return android.os.Process.myPid();
+        } catch (Throwable ignored) {
+            return -1;
+        }
+    }
+
+    static boolean matchesProcessNameToken(String token, String pkg) {
+        if (token == null || pkg == null || pkg.isEmpty()) return false;
+        if (token.equals(pkg)) return true;
+        return token.startsWith(pkg) && token.length() > pkg.length() && token.charAt(pkg.length()) == ':';
+    }
+
+    static boolean matchesPsStandardOutput(String psOut, String pkg, int selfPid) {
+        if (psOut == null || psOut.isEmpty() || pkg == null || pkg.isEmpty()) return false;
+        int cmdCol = -1;
+        int pidCol = -1;
+        boolean sawHeader = false;
+        for (String rawLine : psOut.split("\\r?\\n")) {
+            String line = rawLine.trim();
+            if (line.isEmpty()) continue;
+            String[] tokens = line.split("\\s+");
+            if (!sawHeader) {
+                sawHeader = true;
+                boolean looksLikeHeader = false;
+                for (int i = 0; i < tokens.length; i++) {
+                    String h = tokens[i].toUpperCase(Locale.ROOT);
+                    if ("PID".equals(h)) {
+                        pidCol = i;
+                        looksLikeHeader = true;
+                    } else if ("NAME".equals(h) || "CMD".equals(h) || "COMMAND".equals(h) || "ARGS".equals(h)) {
+                        cmdCol = i;
+                        looksLikeHeader = true;
+                    }
+                }
+                if (looksLikeHeader) continue;
+            }
+            if (selfPid > 0 && pidCol >= 0 && pidCol < tokens.length) {
+                if (String.valueOf(selfPid).equals(tokens[pidCol])) continue;
+            }
+            if (cmdCol >= 0 && cmdCol < tokens.length) {
+                if (matchesProcessNameToken(tokens[cmdCol], pkg)) return true;
+                continue;
+            }
+            for (int i = 2; i + 1 < tokens.length; i++) {
+                String t = tokens[i];
+                if (t.length() == 1 && "RSDZTtIXW".indexOf(t.charAt(0)) >= 0) {
+                    if (matchesProcessNameToken(tokens[i + 1], pkg)) return true;
+                    break;
+                }
+            }
+        }
+        return false;
+    }
+
+    static boolean matchesPsArgsOutput(String psArgs, String pkg, int selfPid) {
+        if (psArgs == null || psArgs.isEmpty() || pkg == null || pkg.isEmpty()) return false;
+        for (String rawLine : psArgs.split("\\r?\\n")) {
+            String line = rawLine.trim();
+            if (line.isEmpty()) continue;
+            String[] tokens = line.split("\\s+");
+            if (tokens.length == 0) continue;
+            String first = tokens[0];
+            String upper = first.toUpperCase(Locale.ROOT);
+            if ("PID".equals(upper) || "ARGS".equals(upper) || "CMD".equals(upper) || "COMMAND".equals(upper) || "NAME".equals(upper)) {
+                continue;
+            }
+            String argv0 = first;
+            if (first.matches("\\d+")) {
+                if (selfPid > 0 && String.valueOf(selfPid).equals(first)) continue;
+                if (tokens.length < 2) continue;
+                argv0 = tokens[1];
+            }
+            if (matchesProcessNameToken(argv0, pkg)) return true;
+        }
+        return false;
+    }
+
+    static boolean matchesPidofOutput(String pids, int selfPid) {
+        if (pids == null || pids.isEmpty()) return false;
+        for (String tok : pids.trim().split("\\s+")) {
+            if (!tok.matches("\\d+")) continue;
+            if (selfPid > 0 && String.valueOf(selfPid).equals(tok)) continue;
+            return true;
+        }
+        return false;
+    }
+
+    static boolean isPackageRunning(String psOut, String psArgsOut, String pidofOut, String pkg, int selfPid) {
+        if (matchesPsStandardOutput(psOut, pkg, selfPid)) return true;
+        if (matchesPsArgsOutput(psArgsOut, pkg, selfPid)) return true;
+        return matchesPidofOutput(pidofOut, selfPid);
     }
 
     private static String command(String... args) throws Exception {
