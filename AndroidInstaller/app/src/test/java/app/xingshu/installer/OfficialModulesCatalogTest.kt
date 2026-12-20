@@ -8,7 +8,7 @@ import org.junit.Test
 class OfficialModulesCatalogTest {
     @Test
     fun allOfficialModulesMatchExpectedIdsAndSafeFormat() {
-        assertEquals(31, OfficialModulesCatalog.ALL.size)
+        assertEquals(32, OfficialModulesCatalog.ALL.size)
         val expected = listOf(
             "hand-monitor",
             "hand-organizer",
@@ -20,6 +20,7 @@ class OfficialModulesCatalogTest {
             "combat-card-points",
             "knockback-preview",
             "monster-route",
+            "monster-fork-arrows",
             "monster-status",
             "event-spawn-preview",
             "megath-damage",
@@ -43,7 +44,7 @@ class OfficialModulesCatalogTest {
             "original-artwork",
         )
         assertEquals(expected, OfficialModulesCatalog.ALL.map { it.id })
-        assertEquals(31, OfficialModulesCatalog.ALL.map { it.id }.distinct().size)
+        assertEquals(32, OfficialModulesCatalog.ALL.map { it.id }.distinct().size)
         OfficialModulesCatalog.ALL.forEach { mod ->
             assertTrue("Unsafe id: ${mod.id}", OfficialModulesCatalog.isSafeId(mod.id))
             assertTrue(mod.name.isNotBlank())
