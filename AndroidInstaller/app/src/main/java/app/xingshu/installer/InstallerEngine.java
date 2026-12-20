@@ -772,7 +772,7 @@ final class InstallerEngine {
     private static final int MAX_PLUGIN_ENTRIES = 256;
     private static final long MAX_MOD_UNPACKED_BYTES = 1024L * 1024L * 1024L;
     private static final long MAX_PLUGIN_UNPACKED_BYTES = 256L * 1024L * 1024L;
-    private static final long MAX_SINGLE_PLUGIN_DLL_BYTES = 32L * 1024L * 1024L;
+    private static final long MAX_SINGLE_PLUGIN_DLL_BYTES = 16L * 1024L * 1024L;
     private static final long MAX_SINGLE_MOD_BUNDLE_BYTES = 256L * 1024L * 1024L;
     private static final Pattern XSPKG_MODULE_TARGET_PATTERN = Pattern.compile(
         "^xingshu/plugins/xingshu\\.launcher\\.[a-z0-9-]{1,64}\\.module$"
@@ -787,8 +787,8 @@ final class InstallerEngine {
         "Assembly-CSharp",
         "UnityEngine",
         "Unity.",
-        "System",
-        "mscorlib",
+        "System.",
+        "mscorlib.",
         "FairyGUI",
         "Google.",
         "Newtonsoft.",
@@ -798,6 +798,13 @@ final class InstallerEngine {
         "EasySave3",
         "spine-",
         "Cinemachine",
+        "0Harmony",
+        "BepInEx",
+        "MelonLoader",
+    };
+    private static final String[] RESERVED_PLUGIN_DLL_EXACT_STEMS = new String[] {
+        "system",
+        "mscorlib",
     };
     private static final Set<String> ALLOWED_PLUGIN_EXTS = Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
         ".dll", ".mp3", ".ogg", ".wav", ".m4a", ".flac",
@@ -2534,10 +2541,16 @@ final class InstallerEngine {
     }
 
     static boolean isReservedPluginDllName(String fileName) {
-        if (fileName == null || fileName.isEmpty()) return true;
-        String lower = fileName.toLowerCase(Locale.ROOT);
+        if (fileName == null) return true;
+        String lower = fileName.trim().toLowerCase(Locale.ROOT);
+        if (lower.isEmpty()) return true;
+        String stem = lower.endsWith(".dll") ? lower.substring(0, lower.length() - 4) : lower;
+        for (String exact : RESERVED_PLUGIN_DLL_EXACT_STEMS) {
+            if (stem.equals(exact)) return true;
+        }
         for (String prefix : RESERVED_PLUGIN_DLL_PREFIXES) {
-            if (lower.startsWith(prefix.toLowerCase(Locale.ROOT))) {
+            String p = prefix.toLowerCase(Locale.ROOT);
+            if (lower.startsWith(p) || stem.startsWith(p)) {
                 return true;
             }
         }
@@ -2754,23 +2767,260 @@ final class InstallerEngine {
         return mapped;
     }
 
+    private static int readU16Le(byte[] data, int off) {
+        return (data[off] & 0xFF) | ((data[off + 1] & 0xFF) << 8);
+    }
+
+    private static long readU32Le(byte[] data, int off) {
+        return (data[off] & 0xFFL)
+            | ((data[off + 1] & 0xFFL) << 8)
+            | ((data[off + 2] & 0xFFL) << 16)
+            | ((data[off + 3] & 0xFFL) << 24);
+    }
+
+    private static long readU64Le(byte[] data, int off) {
+        return readU32Le(data, off) | (readU32Le(data, off + 4) << 32);
+    }
+
+    private static int rvaToFileOffset(byte[] data, int secTableOff, int numSections, long rva) {
+        for (int i = 0; i < numSections; i++) {
+            int sOff = secTableOff + i * 40;
+            if (sOff + 40 > data.length) break;
+            long vSize = readU32Le(data, sOff + 8);
+            long vAddr = readU32Le(data, sOff + 12);
+            long rawSize = readU32Le(data, sOff + 16);
+            long rawPtr = readU32Le(data, sOff + 20);
+            long span = Math.max(vSize, rawSize);
+            if (rva >= vAddr && rva < vAddr + span) {
+                long fOff = rawPtr + (rva - vAddr);
+                if (fOff >= 0 && fOff < data.length) return (int) fOff;
+                return -1;
+            }
+        }
+        return -1;
+    }
+
+    private static int computeCliMetadataRowSize(int tid, int[] rc, int sIdx, int gIdx, int bIdx) {
+        int cTypeDefOrRef = (Math.max(Math.max(rc[0x02], rc[0x01]), rc[0x1B]) < (1 << 14)) ? 2 : 4;
+        int cHasConst = (Math.max(Math.max(rc[0x04], rc[0x08]), rc[0x17]) < (1 << 14)) ? 2 : 4;
+        int cHasCustAttr = (maxOf(rc, 0x06, 0x04, 0x01, 0x02, 0x08, 0x09, 0x0A, 0x00, 0x0E, 0x17, 0x14, 0x11, 0x1A, 0x1B, 0x20, 0x23, 0x26, 0x27, 0x28, 0x2A, 0x2C, 0x2B) < (1 << 11)) ? 2 : 4;
+        int cHasFieldMarshal = (Math.max(rc[0x04], rc[0x08]) < (1 << 15)) ? 2 : 4;
+        int cHasDeclSec = (Math.max(Math.max(rc[0x02], rc[0x06]), rc[0x20]) < (1 << 14)) ? 2 : 4;
+        int cMemberRefParent = (maxOf(rc, 0x02, 0x01, 0x1A, 0x06, 0x1B) < (1 << 13)) ? 2 : 4;
+        int cHasSemantics = (Math.max(rc[0x14], rc[0x17]) < (1 << 15)) ? 2 : 4;
+        int cMethodDefOrRef = (Math.max(rc[0x06], rc[0x0A]) < (1 << 15)) ? 2 : 4;
+        int cMemberForwarded = (Math.max(rc[0x04], rc[0x06]) < (1 << 15)) ? 2 : 4;
+        int cCustAttrType = (Math.max(rc[0x06], rc[0x0A]) < (1 << 13)) ? 2 : 4;
+        int cResScope = (maxOf(rc, 0x00, 0x1A, 0x23, 0x01) < (1 << 14)) ? 2 : 4;
+        int fieldIdx = rc[0x04] < 65536 ? 2 : 4;
+        int methodIdx = rc[0x06] < 65536 ? 2 : 4;
+        int paramIdx = rc[0x08] < 65536 ? 2 : 4;
+        int typeDefIdx = rc[0x02] < 65536 ? 2 : 4;
+        int eventIdx = rc[0x14] < 65536 ? 2 : 4;
+        int propIdx = rc[0x17] < 65536 ? 2 : 4;
+        int modRefIdx = rc[0x1A] < 65536 ? 2 : 4;
+        switch (tid) {
+            case 0x00: return 2 + sIdx + gIdx * 3;
+            case 0x01: return cResScope + sIdx * 2;
+            case 0x02: return 4 + sIdx * 2 + cTypeDefOrRef + fieldIdx + methodIdx;
+            case 0x03: return fieldIdx;
+            case 0x04: return 2 + sIdx + bIdx;
+            case 0x05: return methodIdx;
+            case 0x06: return 4 + 2 + 2 + sIdx + bIdx + paramIdx;
+            case 0x07: return paramIdx;
+            case 0x08: return 2 + 2 + sIdx;
+            case 0x09: return typeDefIdx + cTypeDefOrRef;
+            case 0x0A: return cMemberRefParent + sIdx + bIdx;
+            case 0x0B: return 2 + cHasConst + bIdx;
+            case 0x0C: return cHasCustAttr + cCustAttrType + bIdx;
+            case 0x0D: return cHasFieldMarshal + bIdx;
+            case 0x0E: return 2 + cHasDeclSec + bIdx;
+            case 0x0F: return 2 + 4 + typeDefIdx;
+            case 0x10: return 4 + fieldIdx;
+            case 0x11: return bIdx;
+            case 0x12: return typeDefIdx + eventIdx;
+            case 0x13: return eventIdx;
+            case 0x14: return 2 + sIdx + cTypeDefOrRef;
+            case 0x15: return typeDefIdx + propIdx;
+            case 0x16: return propIdx;
+            case 0x17: return 2 + sIdx + bIdx;
+            case 0x18: return 2 + methodIdx + cHasSemantics;
+            case 0x19: return typeDefIdx + cMethodDefOrRef * 2;
+            case 0x1A: return sIdx;
+            case 0x1B: return bIdx;
+            case 0x1C: return 2 + cMemberForwarded + sIdx + modRefIdx;
+            case 0x1D: return 4 + fieldIdx;
+            case 0x1E: case 0x1F: return 4;
+            default: return -1;
+        }
+    }
+
+    private static int maxOf(int[] arr, int... indices) {
+        int m = 0;
+        for (int idx : indices) {
+            if (arr[idx] > m) m = arr[idx];
+        }
+        return m;
+    }
+
+    private static String tryReadCliAssemblyName(byte[] pe, int metaOff) {
+        if (metaOff < 0 || metaOff + 16 > pe.length) return null;
+        if (readU32Le(pe, metaOff) != 0x424A5342L) return null;
+        long verLen = readU32Le(pe, metaOff + 12);
+        long pos = (long) metaOff + 16L + verLen;
+        if ((pos & 3L) != 0L) pos += 4L - (pos & 3L);
+        if (pos + 4L > pe.length) return null;
+        int streamCount = readU16Le(pe, (int) pos + 2);
+        int cur = (int) pos + 4;
+        int tildeOff = -1, stringsOff = -1, stringsSize = 0;
+        for (int s = 0; s < streamCount; s++) {
+            if (cur + 8 > pe.length) return null;
+            long sOff = readU32Le(pe, cur);
+            long sSize = readU32Le(pe, cur + 4);
+            int nameStart = cur + 8;
+            int nameEnd = nameStart;
+            while (nameEnd < pe.length && pe[nameEnd] != 0) nameEnd++;
+            if (nameEnd >= pe.length) return null;
+            String sName = new String(pe, nameStart, nameEnd - nameStart, StandardCharsets.US_ASCII);
+            int nextCur = nameEnd + 1;
+            if ((nextCur & 3) != 0) nextCur += 4 - (nextCur & 3);
+            cur = nextCur;
+            if ("#~".equals(sName) || "#-".equals(sName)) {
+                tildeOff = metaOff + (int) sOff;
+            } else if ("#Strings".equals(sName)) {
+                stringsOff = metaOff + (int) sOff;
+                stringsSize = (int) sSize;
+            }
+        }
+        if (tildeOff < 0 || stringsOff < 0 || tildeOff + 24 > pe.length || stringsOff + stringsSize > pe.length) {
+            return null;
+        }
+        int heapSizes = pe[tildeOff + 6] & 0xFF;
+        int sIdx = (heapSizes & 0x01) != 0 ? 4 : 2;
+        int gIdx = (heapSizes & 0x02) != 0 ? 4 : 2;
+        int bIdx = (heapSizes & 0x04) != 0 ? 4 : 2;
+        long validMask = readU64Le(pe, tildeOff + 8);
+        if ((validMask & (1L << 0x20)) == 0L) return null;
+        int[] rowCounts = new int[64];
+        int p = tildeOff + 24;
+        for (int tid = 0; tid < 64; tid++) {
+            if ((validMask & (1L << tid)) != 0L) {
+                if (p + 4 > pe.length) return null;
+                rowCounts[tid] = (int) readU32Le(pe, p);
+                p += 4;
+            }
+        }
+        if (rowCounts[0x20] < 1) return null;
+        for (int tid = 0; tid < 0x20; tid++) {
+            if (rowCounts[tid] == 0) continue;
+            int rowSize = computeCliMetadataRowSize(tid, rowCounts, sIdx, gIdx, bIdx);
+            if (rowSize <= 0) return null;
+            long advance = (long) rowCounts[tid] * (long) rowSize;
+            if (advance > pe.length - p) return null;
+            p += (int) advance;
+        }
+        int nameIdxOff = p + 16 + bIdx;
+        if (nameIdxOff + sIdx > pe.length) return null;
+        long strIdx = sIdx == 4 ? readU32Le(pe, nameIdxOff) : readU16Le(pe, nameIdxOff);
+        if (strIdx == 0L || strIdx >= stringsSize) return null;
+        int start = stringsOff + (int) strIdx;
+        int end = start;
+        int limit = Math.min(pe.length, stringsOff + stringsSize);
+        while (end < limit && pe[end] != 0) end++;
+        if (end <= start) return null;
+        String asmName = new String(pe, start, end - start, StandardCharsets.UTF_8).trim();
+        return asmName.isEmpty() ? null : asmName;
+    }
+
     static void validatePluginDllHeader(File file, String displayName) throws IOException {
         if (file == null || !file.isFile()) {
             throw new IOException("插件程序集不存在：" + displayName);
         }
         long len = file.length();
-        if (len < 128L || len > MAX_SINGLE_PLUGIN_DLL_BYTES) {
+        if (len < 256L || len > MAX_SINGLE_PLUGIN_DLL_BYTES) {
             throw new IOException("插件 DLL 体积异常（" + displayName + "）");
         }
-        byte[] head = new byte[2];
-        try (FileInputStream in = new FileInputStream(file)) {
-            if (in.read(head) < 2) {
-                throw new IOException("插件 DLL 头部不完整：" + displayName);
-            }
-        }
-        if (head[0] != 'M' || head[1] != 'Z') {
+        byte[] raw = readAllBytesCapped(file, (int) MAX_SINGLE_PLUGIN_DLL_BYTES);
+        if (raw.length < 256 || raw[0] != 'M' || raw[1] != 'Z') {
             throw new IOException("插件 DLL 格式无效（缺少有效 PE/MZ 头）：" + displayName);
         }
+        long peOffL = readU32Le(raw, 0x3C);
+        if (peOffL < 0x40L || peOffL + 24L > raw.length) {
+            throw new IOException("插件 DLL 的 PE 偏移损坏：" + displayName);
+        }
+        int peOff = (int) peOffL;
+        if (readU32Le(raw, peOff) != 0x00004550L) {
+            throw new IOException("插件 DLL 缺少 PE 签名：" + displayName);
+        }
+        int numSections = readU16Le(raw, peOff + 6);
+        int optHeaderSize = readU16Le(raw, peOff + 20);
+        int characteristics = readU16Le(raw, peOff + 22);
+        if ((characteristics & 0x2000) == 0) {
+            throw new IOException("插件文件不是有效 DLL（缺少 IMAGE_FILE_DLL 标志）：" + displayName);
+        }
+        if (numSections < 1 || numSections > 96) {
+            throw new IOException("插件 DLL 节表数量异常：" + displayName);
+        }
+        int optOff = peOff + 24;
+        if (optOff + optHeaderSize > raw.length || optHeaderSize < 112) {
+            throw new IOException("插件 DLL 可选头不完整：" + displayName);
+        }
+        int magic = readU16Le(raw, optOff);
+        int numRvaOff, ddOff;
+        if (magic == 0x010B) {
+            numRvaOff = optOff + 92;
+            ddOff = optOff + 96;
+        } else if (magic == 0x020B) {
+            numRvaOff = optOff + 108;
+            ddOff = optOff + 112;
+        } else {
+            throw new IOException("不支持的插件 DLL PE 架构头：" + displayName);
+        }
+        if (ddOff + 15 * 8 > optOff + optHeaderSize || readU32Le(raw, numRvaOff) <= 14L) {
+            throw new IOException("插件 DLL 不是托管 .NET 程序集（缺少 CLR 数据目录）：" + displayName);
+        }
+        long clrRva = readU32Le(raw, ddOff + 14 * 8);
+        long clrSize = readU32Le(raw, ddOff + 14 * 8 + 4);
+        if (clrRva == 0L || clrSize < 72L) {
+            throw new IOException("仅允许托管 C#/.NET 插件 DLL，拒绝原生二进制库：" + displayName);
+        }
+        int secTableOff = optOff + optHeaderSize;
+        int clrOff = rvaToFileOffset(raw, secTableOff, numSections, clrRva);
+        if (clrOff < 0 || clrOff + 72 > raw.length || readU32Le(raw, clrOff) < 72L) {
+            throw new IOException("插件 DLL 的 CLR 元数据头无效：" + displayName);
+        }
+        long metaRva = readU32Le(raw, clrOff + 8);
+        long metaSize = readU32Le(raw, clrOff + 12);
+        if (metaRva == 0L || metaSize < 32L) {
+            throw new IOException("插件 DLL 缺少 .NET 元数据流：" + displayName);
+        }
+        int metaOff = rvaToFileOffset(raw, secTableOff, numSections, metaRva);
+        if (metaOff < 0 || metaOff + 16 > raw.length || readU32Le(raw, metaOff) != 0x424A5342L) {
+            throw new IOException("插件 DLL 缺少有效 .NET CLI 元数据（BSJB）：" + displayName);
+        }
+        String asmName = tryReadCliAssemblyName(raw, metaOff);
+        if (asmName == null || asmName.isEmpty()) {
+            throw new IOException("插件 DLL 缺少有效的 .NET Assembly 元数据程序集名称：" + displayName);
+        }
+        if (isReservedPluginDllName(asmName)) {
+            throw new SecurityException("拦截伪装插件：内部程序集名称命中系统保留名单（" + asmName + "）");
+        }
+    }
+
+    private static byte[] readAllBytesCapped(File file, int maxBytes) throws IOException {
+        long len = file.length();
+        if (len > maxBytes) throw new IOException("文件体积超出限制");
+        byte[] buf = new byte[(int) len];
+        try (FileInputStream in = new FileInputStream(file)) {
+            int off = 0;
+            while (off < buf.length) {
+                int n = in.read(buf, off, buf.length - off);
+                if (n < 0) break;
+                off += n;
+            }
+            if (off != buf.length) throw new IOException("文件读取不完整");
+        }
+        return buf;
     }
 
     private static Map<String, String> collectActivePluginOwners(File receiptsDir, String excludeModId) {
