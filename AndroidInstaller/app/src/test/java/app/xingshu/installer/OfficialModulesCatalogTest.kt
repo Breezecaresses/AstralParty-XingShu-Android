@@ -8,7 +8,7 @@ import org.junit.Test
 class OfficialModulesCatalogTest {
     @Test
     fun allOfficialModulesMatchExpectedIdsAndSafeFormat() {
-        assertEquals(32, OfficialModulesCatalog.ALL.size)
+        assertEquals(33, OfficialModulesCatalog.ALL.size)
         val expected = listOf(
             "hand-monitor",
             "hand-organizer",
@@ -21,6 +21,7 @@ class OfficialModulesCatalogTest {
             "knockback-preview",
             "monster-route",
             "monster-fork-arrows",
+            "landing-threat-count",
             "monster-status",
             "event-spawn-preview",
             "megath-damage",
@@ -44,7 +45,7 @@ class OfficialModulesCatalogTest {
             "original-artwork",
         )
         assertEquals(expected, OfficialModulesCatalog.ALL.map { it.id })
-        assertEquals(32, OfficialModulesCatalog.ALL.map { it.id }.distinct().size)
+        assertEquals(33, OfficialModulesCatalog.ALL.map { it.id }.distinct().size)
         OfficialModulesCatalog.ALL.forEach { mod ->
             assertTrue("Unsafe id: ${mod.id}", OfficialModulesCatalog.isSafeId(mod.id))
             assertTrue(mod.name.isNotBlank())
@@ -98,12 +99,25 @@ class OfficialModulesCatalogTest {
     @Test
     fun csvSerializerDeduplicatesAndRejectsTraversal() {
         val fullCsv = OfficialModulesCatalog.allIdsCsv()
-        assertEquals(31, fullCsv.split(",").size)
+        assertEquals(33, fullCsv.split(",").size)
         assertEquals(
             "hand-monitor,game-speed",
             OfficialModulesCatalog.toSafeCsv(listOf(" hand-monitor ", "../evil", "HAND-MONITOR", "game-speed")),
         )
         assertFalse(OfficialModulesCatalog.isSafeId("../bad"))
         assertFalse(OfficialModulesCatalog.isSafeId("a"))
+    }
+
+    @Test
+    fun parsesAndValidatesXingShuModDeepLinkUris() {
+        assertEquals("hand-monitor", AndroidWorkshopClient.parseModDeepLinkRef("xingshu://mod/hand-monitor"))
+        assertEquals(
+            "xingshu.launcher.landing-threat-count",
+            AndroidWorkshopClient.parseModDeepLinkRef("XINGSHU://MOD/xingshu.launcher.landing-threat-count?version=1.0.0"),
+        )
+        assertEquals("nunnan-pack", AndroidWorkshopClient.parseModDeepLinkRef("xingshu://open/mod/nunnan-pack"))
+        assertEquals(null, AndroidWorkshopClient.parseModDeepLinkRef("xingshu://open"))
+        assertEquals(null, AndroidWorkshopClient.parseModDeepLinkRef("xingshu://mod/../evil"))
+        assertEquals(null, AndroidWorkshopClient.parseModDeepLinkRef("https://example.com/mod/hand-monitor"))
     }
 }

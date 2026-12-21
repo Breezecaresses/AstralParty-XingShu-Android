@@ -359,7 +359,78 @@ final class AndroidWorkshopClient {
     }
 
     static boolean isSafeModId(String modId) {
-        return modId != null && modId.matches("[A-Za-z0-9._-]{1,120}");
+        return modId != null
+            && !modId.contains("..")
+            && !modId.startsWith("-")
+            && modId.matches("[A-Za-z0-9._-]{1,120}");
+    }
+
+    /**
+     * Parses a `xingshu://mod/<slug-or-id>` or `xingshu://open/mod/<slug-or-id>` deep link URI.
+     * Returns the validated mod slug/id, or null if the URI is not a mod deep link or is invalid.
+     */
+    static String parseModDeepLinkRef(String rawUri) {
+        if (rawUri == null) return null;
+        String trimmed = rawUri.trim();
+        if (trimmed.isEmpty() || trimmed.length() > 512) return null;
+        int schemeIdx = trimmed.indexOf("://");
+        if (schemeIdx <= 0 || !"xingshu".equalsIgnoreCase(trimmed.substring(0, schemeIdx))) {
+            return null;
+        }
+        String rest = trimmed.substring(schemeIdx + 3);
+        int hashIdx = rest.indexOf('#');
+        if (hashIdx >= 0) rest = rest.substring(0, hashIdx);
+        int qIdx = rest.indexOf('?');
+        if (qIdx >= 0) rest = rest.substring(0, qIdx);
+
+        String[] rawParts = rest.split("/");
+        List<String> parts = new ArrayList<>();
+        for (String p : rawParts) {
+            if (!p.isEmpty()) parts.add(p);
+        }
+        if (parts.isEmpty()) return null;
+        String host = parts.get(0).toLowerCase(Locale.ROOT);
+        String candidate = null;
+        if ("mod".equals(host) && parts.size() >= 2) {
+            candidate = parts.get(1);
+        } else if ("open".equals(host) && parts.size() >= 3 && "mod".equalsIgnoreCase(parts.get(1))) {
+            candidate = parts.get(2);
+        }
+        if (candidate == null) return null;
+        try {
+            candidate = java.net.URLDecoder.decode(candidate, "UTF-8").trim();
+        } catch (Exception ignored) {
+            return null;
+        }
+        return isSafeModId(candidate) ? candidate : null;
+    }
+
+    /**
+     * Fetches a single workshop mod detail by id or slug for `xingshu://mod/<ref>` deep linking.
+     * Falls back to a non-Android browse entry when the mod is PC-only so the detail sheet can
+     * clearly explain compatibility to the user instead of silently failing.
+     */
+    static WorkshopMod fetchModDetailByRef(String modRef) throws Exception {
+        if (!isSafeModId(modRef)) {
+            throw new IllegalArgumentException("无效的模组标识");
+        }
+        String bust = "?t=" + System.currentTimeMillis();
+        String encoded = URLEncoder.encode(modRef, "UTF-8").replace("+", "%20");
+        String detailJson = httpGetJson(ORIGIN + "/api/workshop/mods/" + encoded + bust);
+        WorkshopMod androidMod = parseAndroidVersionFromDetail(detailJson);
+        if (androidMod != null) {
+            return androidMod;
+        }
+        Map<String, Object> root = MiniJson.parseObject(detailJson);
+        Map<String, Object> item = MiniJson.objectField(root, "item");
+        if (item == null) item = root;
+        String id = MiniJson.stringField(item, "id");
+        if (!isSafeModId(id)) return null;
+        String kind = MiniJson.stringField(item, "installKind");
+        String dlUrl = resolveOfficialWorkshopUrl(MiniJson.stringField(item, "downloadUrl"));
+        String sha = MiniJson.stringField(item, "sha256");
+        long size = MiniJson.longField(item, "sizeBytes", 0L);
+        return buildDirectModFromItem(item, id, kind, dlUrl, sha, size, false);
     }
 
     static List<String> extractAndroidCandidateIds(String listJson) throws IOException {

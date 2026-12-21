@@ -2279,6 +2279,50 @@ internal class AppController(private val activity: Activity) {
         refreshWorkshopIfStale(5_000L)
     }
 
+    fun openWorkshopModByDeepLink(modRef: String) {
+        val clean = modRef.trim()
+        if (!AndroidWorkshopClient.isSafeModId(clean)) return
+        activeTab = NavTab.WORKSHOP
+        val lower = clean.lowercase(Locale.ROOT)
+        val officialPrefixed = if (lower.startsWith("xingshu.launcher.")) lower else "xingshu.launcher.$lower"
+        val strippedOfficial = if (lower.startsWith("xingshu.launcher.")) lower.removePrefix("xingshu.launcher.") else lower
+        val localHit = workshopMods.firstOrNull { mod ->
+            val idLow = mod.id.lowercase(Locale.ROOT)
+            val slugLow = mod.slug.lowercase(Locale.ROOT)
+            idLow == lower || slugLow == lower || idLow == officialPrefixed || slugLow == strippedOfficial
+        }
+        if (localHit != null) {
+            workshopDetailMod = localHit
+            toast("已从星枢工坊定位「${localHit.name}」，请核对后确认安装。")
+            return
+        }
+        toast("正在从星枢工坊定位模组「$clean」…")
+        workshopWorker.execute {
+            try {
+                val fetched = AndroidWorkshopClient.fetchModDetailByRef(clean)
+                activity.runOnUiThread {
+                    if (disposed) return@runOnUiThread
+                    if (fetched != null) {
+                        if (workshopMods.none { it.id.equals(fetched.id, ignoreCase = true) }) {
+                            workshopMods.add(0, fetched)
+                        }
+                        workshopDetailMod = fetched
+                        toast("已定位模组「${fetched.name}」，请核对后确认安装。")
+                    } else {
+                        toast("未在星枢工坊找到模组「$clean」")
+                    }
+                }
+            } catch (e: Exception) {
+                activity.runOnUiThread {
+                    if (!disposed) {
+                        toast("无法加载模组「$clean」：${e.message}")
+                    }
+                }
+            }
+        }
+        refreshWorkshopIfStale(5_000L)
+    }
+
     // ---- XingShu Platform Account & Emote Reactions ----
 
     private fun getOrCreateGuestReactionId(): String {
@@ -3789,6 +3833,16 @@ internal class AppController(private val activity: Activity) {
         if (intent == null) return
         if (Intent.ACTION_VIEW != intent.action || intent.data == null) return
         val uri = intent.data!!
+        if ("xingshu".equals(uri.scheme, ignoreCase = true)) {
+            val modRef = AndroidWorkshopClient.parseModDeepLinkRef(uri.toString())
+            if (modRef != null) {
+                openWorkshopModByDeepLink(modRef)
+            } else {
+                activeTab = NavTab.WORKSHOP
+                refreshWorkshopIfStale(5_000L)
+            }
+            return
+        }
         if ("xingshu-installer" == uri.scheme && "sync-game" == uri.host) {
             val pkgParam = uri.getQueryParameter("pkg")
             if (pkgParam != null && GamePackageCatalog.isValidPackageName(pkgParam)) {

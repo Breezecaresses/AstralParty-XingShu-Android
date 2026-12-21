@@ -29,12 +29,101 @@ public final class ExternalPluginInstallerTest {
     @Rule
     public final TemporaryFolder tmp = new TemporaryFolder();
 
-    private static byte[] fakePeDll(String tag) {
-        byte[] out = new byte[256];
+    private static void putU16Le(byte[] buf, int off, int val) {
+        buf[off] = (byte) (val & 0xFF);
+        buf[off + 1] = (byte) ((val >>> 8) & 0xFF);
+    }
+
+    private static void putU32Le(byte[] buf, int off, long val) {
+        buf[off] = (byte) (val & 0xFFL);
+        buf[off + 1] = (byte) ((val >>> 8) & 0xFFL);
+        buf[off + 2] = (byte) ((val >>> 16) & 0xFFL);
+        buf[off + 3] = (byte) ((val >>> 24) & 0xFFL);
+    }
+
+    private static void putU64Le(byte[] buf, int off, long val) {
+        putU32Le(buf, off, val & 0xFFFFFFFFL);
+        putU32Le(buf, off + 4, (val >>> 32) & 0xFFFFFFFFL);
+    }
+
+    /**
+     * Synthesizes a minimal valid PE32 + .NET CLR + BSJB metadata DLL carrying the
+     * given internal Assembly name so InstallerEngine's managed-assembly checks pass.
+     */
+    private static byte[] fakePeDll(String assemblyName) {
+        byte[] out = new byte[1024];
         out[0] = 'M';
         out[1] = 'Z';
-        byte[] body = tag.getBytes(StandardCharsets.UTF_8);
-        System.arraycopy(body, 0, out, 4, Math.min(body.length, out.length - 4));
+        int peOff = 0x80;
+        putU32Le(out, 0x3C, peOff);
+
+        // PE\0\0 header
+        putU32Le(out, peOff, 0x00004550L);
+        putU16Le(out, peOff + 6, 1); // NumberOfSections
+        putU16Le(out, peOff + 20, 224); // SizeOfOptionalHeader (PE32)
+        putU16Le(out, peOff + 22, 0x2002); // IMAGE_FILE_DLL | IMAGE_FILE_EXECUTABLE_IMAGE
+
+        int optOff = peOff + 24;
+        putU16Le(out, optOff, 0x010B); // PE32 magic
+        putU32Le(out, optOff + 92, 16L); // NumberOfRvaAndSizes
+        // DataDirectory[14] = CLR runtime header at RVA 0x2000, size 72
+        putU32Le(out, optOff + 96 + 14 * 8, 0x2000L);
+        putU32Le(out, optOff + 96 + 14 * 8 + 4, 72L);
+
+        // Single .text section mapping RVA 0x2000..0x2200 -> file offset 0x200..0x400
+        int secOff = optOff + 224;
+        out[secOff] = '.';
+        out[secOff + 1] = 't';
+        out[secOff + 2] = 'e';
+        out[secOff + 3] = 'x';
+        out[secOff + 4] = 't';
+        putU32Le(out, secOff + 8, 0x200L); // VirtualSize
+        putU32Le(out, secOff + 12, 0x2000L); // VirtualAddress
+        putU32Le(out, secOff + 16, 0x200L); // SizeOfRawData
+        putU32Le(out, secOff + 20, 0x200L); // PointerToRawData
+
+        // CLR header at file offset 0x200
+        int clrOff = 0x200;
+        putU32Le(out, clrOff, 72L); // cb
+        putU32Le(out, clrOff + 8, 0x2060L); // MetaData RVA -> file offset 0x260
+        putU32Le(out, clrOff + 12, 0x180L); // MetaData Size
+
+        // BSJB metadata root at file offset 0x260
+        int metaOff = 0x260;
+        putU32Le(out, metaOff, 0x424A5342L); // 'BSJB'
+        byte[] ver = "v4.0.30319\0\0".getBytes(StandardCharsets.US_ASCII);
+        putU32Le(out, metaOff + 12, ver.length);
+        System.arraycopy(ver, 0, out, metaOff + 16, ver.length);
+
+        int hdrPos = metaOff + 16 + ver.length; // 0x27C (4-byte aligned)
+        putU16Le(out, hdrPos + 2, 2); // 2 streams: #~ and #Strings
+        int cur = hdrPos + 4; // 0x280
+
+        // Stream 0: #~ at metaOff + 0x50 (0x2B0)
+        putU32Le(out, cur, 0x50L);
+        putU32Le(out, cur + 4, 0x40L);
+        byte[] s0 = "#~\0\0".getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(s0, 0, out, cur + 8, s0.length);
+        cur += 8 + s0.length; // 0x28C
+
+        // Stream 1: #Strings at metaOff + 0x90 (0x2F0)
+        putU32Le(out, cur, 0x90L);
+        putU32Le(out, cur + 4, 0x80L);
+        byte[] s1 = "#Strings\0\0\0\0".getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(s1, 0, out, cur + 8, s1.length);
+
+        // #~ table header at 0x2B0: only Assembly table (0x20) with 1 row
+        int tildeOff = metaOff + 0x50;
+        out[tildeOff + 6] = 0; // small 2-byte heap indices
+        putU64Le(out, tildeOff + 8, 1L << 0x20); // validMask
+        putU32Le(out, tildeOff + 24, 1L); // rowCounts[0x20] = 1
+        // Assembly row starts at tildeOff + 28; Name index sits at +16 + bIdx(2) = +18
+        putU16Le(out, tildeOff + 28 + 18, 1);
+
+        // #Strings heap at 0x2F0: index 0 is '\0', index 1 is assemblyName + '\0'
+        int stringsOff = metaOff + 0x90;
+        byte[] nameBytes = assemblyName.getBytes(StandardCharsets.UTF_8);
+        System.arraycopy(nameBytes, 0, out, stringsOff + 1, Math.min(nameBytes.length, 100));
         return out;
     }
 

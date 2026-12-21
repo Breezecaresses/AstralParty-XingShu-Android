@@ -63,6 +63,13 @@
                 <data android:scheme="xingshu-installer" android:host="qq-login" />
                 <data android:scheme="xingshu-installer" android:host="sync-game" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="xingshu" android:host="mod" />
+                <data android:scheme="xingshu" android:host="open" />
+            </intent-filter>
         </activity>
         <service android:name=".ChannelPacketCaptureVpnService"
             android:permission="android.permission.BIND_VPN_SERVICE"
