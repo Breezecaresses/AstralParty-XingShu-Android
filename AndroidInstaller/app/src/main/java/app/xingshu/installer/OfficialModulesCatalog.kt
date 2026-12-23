@@ -26,7 +26,8 @@ object OfficialModulesCatalog {
     val ALL: List<OfficialModule> = listOf(
         OfficialModule("hand-monitor", "手牌监视", "局内实时查看合作局队友手牌与剩余费用，支持头像旁轻叠展开或独立悬浮窗停靠", "对局信息"),
         OfficialModule("hand-organizer", "手牌整理", "原生手牌筛选（全部/效果/战斗/可出）、6 维防误合合并与数量角标（×N）、视觉分类/费用排序与双皮肤悬浮栏（灵感致谢原作者 一路走来 / Glyceryl6）", "操作与画面"),
-        OfficialModule("action-assist", "行动辅助", "使用遥控骰子或选点数技能时，在点数上方按岔路方向分色预览固定步数真实落点地块、路线筛选胶囊栏与棋盘实时路线高亮", "战术推演"),
+        OfficialModule("action-assist", "行动辅助", "移动顶部目的地导航条与多岔口一键直达、镜头预览、遥控骰子/手牌悬浮分色落点预览、移速 Buff 徽章、隐藏升星提示与自动跳店/放怪", "战术推演"),
+        OfficialModule("friend-watch", "好友一键观战", "好友与房间列表按需点击「观战」直进已开局房间（零后台串房探测），内置串房隔离与 RPC 异常护盾、自动跟随被点好友、房号/观战码直达与顶部安全退出条", "对局信息"),
         OfficialModule("battle-stats", "对局伤害统计", "局内实时统计各玩家输出、实际伤害、承伤、治疗、星币与星枢综合评分，支持自由缩放停靠", "对局信息"),
         OfficialModule("shop-tracker", "商店购牌追踪", "独立追踪 PVE/PVP/贩卖机/植物商店货架、已购卡牌与队友 ATM 转账记录；幽魂暗巷糖果机己方透视在售卡牌、森秋幻境植物商店展示可购卡池，他人逛店弹出原生选卡框", "对局信息"),
         OfficialModule("chip-tracker", "筹码选择追踪", "独立追踪全员蓝/紫/金筹码三选一与刷新历史，队友选筹码弹出多人同屏官方圆形徽章并支持自定义品质配色", "对局信息"),
