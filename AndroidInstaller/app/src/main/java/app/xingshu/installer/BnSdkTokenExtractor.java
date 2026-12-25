@@ -13,6 +13,11 @@ import java.util.regex.Pattern;
 /** Extracts BnSdk native tokens from Android BN_DEBUG logcat output and validates QQ /login URLs. */
 final class BnSdkTokenExtractor {
     private static final String PUBLIC_ORIGIN = "https://124.221.176.134";
+    private static final String DOMAIN_ORIGIN = "https://" + PayloadDownloadManager.OFFICIAL_HOST;
+    private static final String[] ALLOWED_LOGIN_ORIGINS = new String[] {
+        PUBLIC_ORIGIN,
+        DOMAIN_ORIGIN,
+    };
     private static final Pattern APP_ID_PATTERN = Pattern.compile(
         "(?i)(?:\\\\*\"?(?:appid|app_id)\\\\*\"?\\s*[:=]\\s*\\\\*\"?([0-9]{6,16})|(?:period|bnsdk|java|native)[/_-](1100[0-9]{5}))(?!\\d)"
     );
@@ -402,16 +407,27 @@ final class BnSdkTokenExtractor {
 
     static LoginLinkParams parseLoginLink(String raw) throws IOException {
         String trimmed = raw == null ? "" : raw.trim();
-        String compactPrefix = PUBLIC_ORIGIN + "/login?token=";
-        if (trimmed.startsWith(compactPrefix)) {
-            String pageToken = trimmed.substring(compactPrefix.length());
-            if (!pageToken.matches("[A-Za-z0-9_-]{43}")) throw new IOException("请复制完整的星枢登录链接");
-            return new LoginLinkParams("", pageToken);
+        for (String origin : ALLOWED_LOGIN_ORIGINS) {
+            String compactPrefix = origin + "/login?token=";
+            if (trimmed.startsWith(compactPrefix)) {
+                String pageToken = trimmed.substring(compactPrefix.length());
+                if (!pageToken.matches("[A-Za-z0-9_-]{43}")) throw new IOException("请复制完整的星枢登录链接");
+                return new LoginLinkParams("", pageToken);
+            }
         }
-        String prefix = PUBLIC_ORIGIN + "/login#";
-        String fragment = trimmed.startsWith(prefix) ? trimmed.substring(prefix.length()) : trimmed;
-        if (trimmed.toLowerCase(Locale.ROOT).startsWith("http") && !trimmed.startsWith(prefix)) {
-            throw new IOException("仅支持星枢官方授权链接（https://124.221.176.134/login#...）");
+        String fragment = null;
+        for (String origin : ALLOWED_LOGIN_ORIGINS) {
+            String prefix = origin + "/login#";
+            if (trimmed.startsWith(prefix)) {
+                fragment = trimmed.substring(prefix.length());
+                break;
+            }
+        }
+        if (fragment == null) {
+            if (trimmed.toLowerCase(Locale.ROOT).startsWith("http")) {
+                throw new IOException("仅支持星枢官方授权链接（" + DOMAIN_ORIGIN + "/login...）");
+            }
+            fragment = trimmed;
         }
         Matcher m = LOGIN_FRAGMENT_PATTERN.matcher(fragment);
         if (!m.matches()) {

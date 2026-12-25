@@ -329,7 +329,7 @@ final class AndroidWorkshopClient {
 
         String webDetailUrl() {
             String key = slug.isEmpty() ? id : slug;
-            return ORIGIN + "/xingshu-hub/extensions/mods/" + key;
+            return ORIGIN + "/xingshu-hub/mod/" + key;
         }
     }
 

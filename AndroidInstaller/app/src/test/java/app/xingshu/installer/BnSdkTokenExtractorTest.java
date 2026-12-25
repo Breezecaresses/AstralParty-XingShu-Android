@@ -58,6 +58,36 @@ public class BnSdkTokenExtractorTest {
         } catch (IOException expected) {
             assertTrue(expected.getMessage().contains("官方授权链接"));
         }
+
+        // Domain origin (both ?token= compact and # legacy fragment) must also be accepted
+        String tok43 = "D".repeat(43);
+        BnSdkTokenExtractor.LoginLinkParams domCompact = BnSdkTokenExtractor.parseLoginLink(
+            "https://astralparty-xingshu.lanxichaxu.cn/login?token=" + tok43
+        );
+        assertEquals("", domCompact.requestId);
+        assertEquals(tok43, domCompact.pageToken);
+
+        BnSdkTokenExtractor.LoginLinkParams domLegacy = BnSdkTokenExtractor.parseLoginLink(
+            "https://astralparty-xingshu.lanxichaxu.cn/login#req_12345678901234567890123456.pageTok_1234567890123456"
+        );
+        assertEquals("req_12345678901234567890123456", domLegacy.requestId);
+        assertEquals("pageTok_1234567890123456", domLegacy.pageToken);
+
+        // Spoofed origins (prefix match / subdomain / userinfo / plaintext http) must be rejected
+        for (String spoofed : new String[] {
+            "https://124.221.176.134.evil.test/login?token=" + tok43,
+            "https://astralparty-xingshu.lanxichaxu.cn.evil.test/login?token=" + tok43,
+            "https://astralparty-xingshu.lanxichaxu.cn.evil.test/login#req_1234567890.tok_1234567890123456",
+            "https://astralparty-xingshu.lanxichaxu.cn@evil.test/login?token=" + tok43,
+            "http://astralparty-xingshu.lanxichaxu.cn/login?token=" + tok43,
+        }) {
+            try {
+                BnSdkTokenExtractor.parseLoginLink(spoofed);
+                fail("Expected spoofed origin rejection: " + spoofed);
+            } catch (IOException expected) {
+                assertTrue(expected.getMessage().contains("官方授权链接"));
+            }
+        }
     }
 
     @Test

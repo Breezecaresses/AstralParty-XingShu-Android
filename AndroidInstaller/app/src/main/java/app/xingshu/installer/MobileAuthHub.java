@@ -24,6 +24,16 @@ import javax.net.ssl.HttpsURLConnection;
  */
 final class MobileAuthHub {
     static final String ORIGIN = "https://124.221.176.134";
+    static final String DOMAIN_ORIGIN = "https://" + PayloadDownloadManager.OFFICIAL_HOST;
+    private static final String[] ALLOWED_ORIGINS = new String[] {
+        ORIGIN,
+        DOMAIN_ORIGIN,
+    };
+
+    static boolean isOfficialAuthHost(String host) {
+        return "124.221.176.134".equals(host)
+            || PayloadDownloadManager.OFFICIAL_HOST.equalsIgnoreCase(host);
+    }
     private static final String PREF_DEVICE_ID = "mobile_hub_device_id";
     private static final String PREF_SESSION_TOKEN = "mobile_hub_token";
     private static final String PREF_UID = "mobile_hub_uid";
@@ -306,9 +316,18 @@ final class MobileAuthHub {
         }
         String requestId = MiniJson.stringField(reply.body, "request_id");
         String loginUrl = MiniJson.stringField(reply.body, "login_url");
-        boolean compact = loginUrl.matches(java.util.regex.Pattern.quote(ORIGIN) + "/login\\?token=[A-Za-z0-9_-]{43}");
-        boolean legacy = loginUrl.matches(java.util.regex.Pattern.quote(ORIGIN + "/login#" + requestId + ".") + "[A-Za-z0-9_-]{43}");
-        if (!requestId.matches("[A-Za-z0-9_-]{32}") || !(compact || legacy)) {
+        boolean validLoginUrl = false;
+        if (requestId.matches("[A-Za-z0-9_-]{32}")) {
+            for (String allowedOrigin : ALLOWED_ORIGINS) {
+                boolean compact = loginUrl.matches(java.util.regex.Pattern.quote(allowedOrigin) + "/login\\?token=[A-Za-z0-9_-]{43}");
+                boolean legacy = loginUrl.matches(java.util.regex.Pattern.quote(allowedOrigin + "/login#" + requestId + ".") + "[A-Za-z0-9_-]{43}");
+                if (compact || legacy) {
+                    validLoginUrl = true;
+                    break;
+                }
+            }
+        }
+        if (!validLoginUrl) {
             throw new IOException("官网授权地址格式无效");
         }
         return new DeviceStart(requestId, pkce[0], loginUrl);
@@ -503,7 +522,7 @@ final class MobileAuthHub {
     private static HttpReply requestJson(String method, String path, Map<String, Object> jsonBody, String reqOrigin,
             String cookie, String csrf, String bearer, int readTimeoutMs) throws Exception {
         URL url = new URL(ORIGIN + path);
-        if (!"https".equals(url.getProtocol()) || !"124.221.176.134".equals(url.getHost())) {
+        if (!"https".equals(url.getProtocol()) || !isOfficialAuthHost(url.getHost())) {
             throw new IOException("拒绝访问非官方授权节点");
         }
         HttpsURLConnection conn = (HttpsURLConnection) url.openConnection();

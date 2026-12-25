@@ -100,7 +100,12 @@ class OfficialModulesCatalogTest {
     @Test
     fun csvSerializerDeduplicatesAndRejectsTraversal() {
         val fullCsv = OfficialModulesCatalog.allIdsCsv()
-        assertEquals(33, fullCsv.split(",").size)
+        assertEquals(OfficialModulesCatalog.ALL.size, fullCsv.split(",").size)
+        val byId = OfficialModulesCatalog.ALL.associateBy { it.id }
+        assertFalse(byId.getValue("hand-monitor").description.contains("剩余费用"))
+        assertTrue(byId.getValue("action-assist").description.contains("点一下预览、再点一下自动走到目的地"))
+        assertTrue(byId.getValue("action-assist").description.contains("命运的指引"))
+        assertTrue(byId.getValue("action-assist").description.contains("默认关闭，按 O/K 开关"))
         assertEquals(
             "hand-monitor,game-speed",
             OfficialModulesCatalog.toSafeCsv(listOf(" hand-monitor ", "../evil", "HAND-MONITOR", "game-speed")),

@@ -123,7 +123,7 @@ public final class AndroidWorkshopParserTest {
         assertFalse(sorted.get(1).androidInstallable);
         assertEquals("仅 PC 端", sorted.get(1).platformLabel);
         assertEquals(
-            "https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/extensions/mods/pc-voice",
+            "https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/mod/pc-voice",
             sorted.get(1).webDetailUrl());
 
         assertEquals("xingshu.launcher.hand-monitor", sorted.get(2).id);

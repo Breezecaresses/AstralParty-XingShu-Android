@@ -1965,7 +1965,21 @@ final class InstallerEngine {
         }
     }
 
-    private static Map<String, String> scanOfficialModulesStatus(File pluginsDir, File disabledDir) {
+    private static String normalizeModuleMarkerText(String raw) {
+        if (raw == null) return "";
+        String s = raw;
+        if (!s.isEmpty() && s.charAt(0) == '\uFEFF') {
+            s = s.substring(1);
+        }
+        return s.trim();
+    }
+
+    private static boolean hasValidModuleMarker(File file, String id) {
+        if (file == null || !file.isFile() || id == null || id.isEmpty()) return false;
+        return ("xingshu-module-v1:" + id).equals(normalizeModuleMarkerText(safeReadSmallUtf8(file)));
+    }
+
+    static Map<String, String> scanOfficialModulesStatus(File pluginsDir, File disabledDir) {
         Map<String, String> status = new LinkedHashMap<>();
         collectModuleDir(disabledDir, "disabled", status);
         collectModuleDir(pluginsDir, "enabled", status);
@@ -1984,7 +1998,7 @@ final class InstallerEngine {
             String name = f.getName();
             if (name.startsWith(prefix) && name.endsWith(suffix) && name.length() > prefix.length() + suffix.length()) {
                 String id = name.substring(prefix.length(), name.length() - suffix.length());
-                if (id.matches("[a-z0-9-]{2,48}")) {
+                if (id.matches("[a-z0-9-]{2,48}") && hasValidModuleMarker(f, id)) {
                     out.put(id, state);
                 }
             }
@@ -2005,10 +2019,10 @@ final class InstallerEngine {
         }
     }
 
-    private static void ensureStaticPortraitsModuleEnabled(File filesRoot) {
+    static void ensureStaticPortraitsModuleEnabled(File filesRoot) {
         try {
             File target = new File(filesRoot, "xingshu/plugins/xingshu.launcher.static-portraits.module");
-            if (target.isFile()) {
+            if (target.isFile() && hasValidModuleMarker(target, "static-portraits")) {
                 ensureWorldReadableTreeUpTo(target.getParentFile(), filesRoot);
                 ensureWorldReadableWritableFile(target);
                 return;
@@ -2114,13 +2128,25 @@ final class InstallerEngine {
         }
     }
 
-    private static int countModuleFiles(File pluginsDir) {
+    static int countModuleFiles(File pluginsDir) {
         if (pluginsDir == null || !pluginsDir.isDirectory()) return 0;
         File[] files = pluginsDir.listFiles();
         if (files == null) return 0;
+        String prefix = "xingshu.launcher.";
+        String suffix = ".module";
         int n = 0;
         for (File f : files) {
-            if (f.isFile() && f.getName().endsWith(".module")) n++;
+            if (!f.isFile()) continue;
+            String name = f.getName();
+            if (!name.endsWith(suffix)) continue;
+            if (name.startsWith(prefix) && name.length() > prefix.length() + suffix.length()) {
+                String id = name.substring(prefix.length(), name.length() - suffix.length());
+                if (id.matches("[a-z0-9-]{2,48}") && hasValidModuleMarker(f, id)) {
+                    n++;
+                }
+            } else {
+                n++;
+            }
         }
         return n;
     }

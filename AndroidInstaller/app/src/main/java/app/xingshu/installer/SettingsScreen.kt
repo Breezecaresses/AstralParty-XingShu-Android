@@ -296,7 +296,7 @@ private fun SettingsAccountSyncCard(controller: AppController) {
                         value = controller.qqLinkInput,
                         onValueChange = { controller.qqLinkInput = it },
                         label = { Text("QQ Bot 登录链接（可选）") },
-                        placeholder = { Text("粘贴 QQ 中收到的 https://124.221.176.134/login#...") },
+                        placeholder = { Text("粘贴 QQ 中收到的星枢官方 /login 授权链接") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )

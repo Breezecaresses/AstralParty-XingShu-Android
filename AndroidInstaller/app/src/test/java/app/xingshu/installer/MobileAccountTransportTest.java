@@ -67,9 +67,28 @@ public class MobileAccountTransportTest {
         assertTrue(latest.sent.toString("UTF-8").contains("\"copy_safe\":true"));
         reply="{\"request_id\":\""+rid+"\",\"login_url\":\""+MobileAuthHub.ORIGIN+"/login#"+rid+"."+token+"\"}";
         assertTrue(MobileAuthHub.startWebDeviceLogin("TEST-DEVICE-123456").loginUrl.contains("#"));
-        for (String bad : new String[]{"https://124.221.176.134.evil.test/login?token="+token,url+"&token="+token}) {
+        // Also accept official domain origin for both compact and legacy login URLs
+        String domainCompact = MobileAuthHub.DOMAIN_ORIGIN + "/login?token=" + token;
+        reply="{\"request_id\":\""+rid+"\",\"login_url\":\""+domainCompact+"\"}";
+        assertEquals(domainCompact, MobileAuthHub.startWebDeviceLogin("TEST-DEVICE-123456").loginUrl);
+        String domainLegacy = MobileAuthHub.DOMAIN_ORIGIN + "/login#" + rid + "." + token;
+        reply="{\"request_id\":\""+rid+"\",\"login_url\":\""+domainLegacy+"\"}";
+        assertEquals(domainLegacy, MobileAuthHub.startWebDeviceLogin("TEST-DEVICE-123456").loginUrl);
+
+        assertTrue(MobileAuthHub.isOfficialAuthHost("124.221.176.134"));
+        assertTrue(MobileAuthHub.isOfficialAuthHost("astralparty-xingshu.lanxichaxu.cn"));
+        assertFalse(MobileAuthHub.isOfficialAuthHost("astralparty-xingshu.lanxichaxu.cn.evil.test"));
+        assertFalse(MobileAuthHub.isOfficialAuthHost("124.221.176.134.evil.test"));
+
+        for (String bad : new String[]{
+            "https://124.221.176.134.evil.test/login?token="+token,
+            "https://astralparty-xingshu.lanxichaxu.cn.evil.test/login?token="+token,
+            "https://astralparty-xingshu.lanxichaxu.cn.evil.test/login#"+rid+"."+token,
+            "http://astralparty-xingshu.lanxichaxu.cn/login?token="+token,
+            url+"&token="+token,
+        }) {
             reply="{\"request_id\":\""+rid+"\",\"login_url\":\""+bad+"\"}";
-            try { MobileAuthHub.startWebDeviceLogin("TEST-DEVICE-123456"); fail("foreign or ambiguous login URL accepted"); }
+            try { MobileAuthHub.startWebDeviceLogin("TEST-DEVICE-123456"); fail("foreign or ambiguous login URL accepted: " + bad); }
             catch (IOException expected) { }
         }
     }
