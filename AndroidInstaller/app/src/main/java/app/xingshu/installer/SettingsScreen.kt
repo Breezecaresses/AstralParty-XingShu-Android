@@ -1,6 +1,10 @@
 package app.xingshu.installer
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -10,12 +14,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Gamepad
@@ -23,24 +25,21 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material.icons.rounded.Usb
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -53,63 +52,71 @@ internal fun SettingsScreen(controller: AppController) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = if (isTablet) 24.dp else 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(horizontal = if (isTablet) 28.dp else 16.dp, vertical = if (isTablet) 20.dp else 14.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
+        XsPageHeader(
+            title = "设置",
+            subtitle = "星枢启动器 v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · ${controller.privilegeChipLabel()}",
+        )
+
         if (isTablet) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
                 verticalAlignment = Alignment.Top,
             ) {
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
-                    SettingsPrivilegeCard(controller, privReady)
-                    SettingsAccountSyncCard(controller)
-                    SettingsRoomGuidanceCard()
+                    SettingsPrivilegeSection(controller, privReady)
+                    SettingsAccountSyncSection(controller)
+                    SettingsRoomGuidanceSection()
                 }
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
-                    SettingsUpdateAndDiagCard(controller)
-                    SettingsRepositoryCard(controller)
+                    SettingsUpdateAndDiagSection(controller)
+                    SettingsRepositorySection(controller)
                 }
             }
         } else {
-            SettingsPrivilegeCard(controller, privReady)
-            SettingsAccountSyncCard(controller)
-            SettingsRoomGuidanceCard()
-            SettingsUpdateAndDiagCard(controller)
-            SettingsRepositoryCard(controller)
+            SettingsPrivilegeSection(controller, privReady)
+            SettingsAccountSyncSection(controller)
+            SettingsRoomGuidanceSection()
+            SettingsUpdateAndDiagSection(controller)
+            SettingsRepositorySection(controller)
         }
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
     }
 }
 
 @Composable
-private fun SettingsPrivilegeCard(controller: AppController, privReady: Boolean) {
-    // 1. Authorization Transport Card (Root / Wireless Debugging / Shizuku)
-    OutlinedCard(
-        colors = CardDefaults.outlinedCardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-        ),
-        shape = MaterialTheme.shapes.large,
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+private fun SettingsPrivilegeSection(controller: AppController, privReady: Boolean) {
+    val xs = XsPalette
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        XsSectionHeader(
+            title = "本地文件访问授权",
+            rightText = if (privReady) "已连接" else "未授权",
+        )
+        XsCard(contentPadding = PaddingValues(16.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(Icons.Rounded.Usb, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Root / 无线调试 / Shizuku 授权", style = MaterialTheme.typography.titleMedium)
+                XsStatusSquare(ok = privReady, size = 24.dp)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Root / 无线调试 / Shizuku",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = xs.text,
+                    )
                     Text(
                         text = controller.privilegeStatusDetail(),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = xs.text3,
                     )
                 }
             }
@@ -118,60 +125,92 @@ private fun SettingsPrivilegeCard(controller: AppController, privReady: Boolean)
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Button(
+                XsButton(
+                    text = if (privReady) "管理授权连接" else "配置本地授权",
                     onClick = { controller.showConnectSheet = true },
+                    style = XsButtonStyle.Primary,
+                    compact = true,
                     modifier = Modifier.weight(1f),
-                ) {
-                    Text(if (privReady) "管理授权连接" else "配置本地授权")
-                }
-                OutlinedButton(
+                )
+                XsButton(
+                    text = "开发者选项",
                     onClick = { controller.openWirelessSettings() },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                ) {
-                    Text("开发者选项", maxLines = 1, softWrap = false)
-                }
+                    style = XsButtonStyle.Outline,
+                    leadingIcon = Icons.Rounded.Settings,
+                    compact = true,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun SettingsAccountSyncCard(controller: AppController) {
-    // 2. Account & QQ Binding Card
-    OutlinedCard(
-        colors = CardDefaults.outlinedCardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-        ),
-        shape = MaterialTheme.shapes.large,
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+private fun SettingsAccountSyncSection(controller: AppController) {
+    val xs = XsPalette
+    val session = controller.boundSession
+    val tfColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = xs.outlineStrong,
+        unfocusedBorderColor = xs.outline,
+        focusedTextColor = xs.text,
+        unfocusedTextColor = xs.text,
+        focusedLabelColor = xs.text2,
+        unfocusedLabelColor = xs.text3,
+        cursorColor = xs.pink,
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        XsSectionHeader(
+            title = "账号与渠道同步",
+            rightText = if (session != null) "UID ${session.uid}" else "未登录",
+        )
+        XsCard(contentPadding = PaddingValues(16.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Icon(Icons.Rounded.AccountCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("星枢账号与渠道同步", style = MaterialTheme.typography.titleMedium)
-                    val session = controller.boundSession
+                val initial = (session?.nick?.ifEmpty { "星" } ?: "星").take(1)
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(if (session != null) xs.yellow else xs.tile),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = initial,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Black,
+                        ),
+                        color = if (session != null) xs.onYellow else xs.tileFg,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = if (session != null) {
-                            "${session.nick.ifEmpty { "星枢用户" }} · UID ${session.uid}${
-                                if (controller.cloudSummary.isNotBlank()) "\n${controller.cloudSummary}" else ""
-                            }"
+                            "${session.nick.ifEmpty { "星枢用户" }} · UID ${session.uid}"
+                        } else {
+                            "星枢账号 · 未绑定"
+                        },
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = xs.text,
+                    )
+                    Text(
+                        text = if (session != null) {
+                            controller.cloudSummary.ifBlank { "已接入星枢云端账号同步。" }
                         } else {
                             "可选登录：支持官方网页授权、渠道 BN_DEBUG 票据扫描与 QQ Bot 绑定。"
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = xs.text3,
                     )
                 }
             }
 
             if (controller.authStatusText.isNotBlank()) {
-                Text(
-                    text = controller.authStatusText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
+                XsNoteBanner(
+                    message = controller.authStatusText,
+                    tone = XsNoteTone.Neutral,
                 )
             }
 
@@ -179,20 +218,22 @@ private fun SettingsAccountSyncCard(controller: AppController) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FilledTonalButton(
+                XsButton(
+                    text = if (session == null) "官网网页登录" else "重新网页授权",
                     onClick = { controller.startWebLogin() },
                     enabled = !controller.authBusy,
+                    style = XsButtonStyle.Primary,
+                    compact = true,
                     modifier = Modifier.weight(1f),
-                ) {
-                    Text(if (controller.boundSession == null) "官网网页登录" else "重新网页授权")
-                }
-                FilledTonalButton(
+                )
+                XsButton(
+                    text = "扫描渠道票据",
                     onClick = { controller.scanChannelTokens() },
                     enabled = !controller.authBusy,
+                    style = XsButtonStyle.Outline,
+                    compact = true,
                     modifier = Modifier.weight(1f),
-                ) {
-                    Text("扫描渠道票据")
-                }
+                )
             }
 
             Row(
@@ -200,130 +241,135 @@ private fun SettingsAccountSyncCard(controller: AppController) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (controller.packetCaptureRunning) {
-                    Button(
+                    XsButton(
+                        text = "停止抓包",
                         onClick = { controller.togglePacketCapture() },
+                        style = XsButtonStyle.Danger,
+                        compact = true,
                         modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = MaterialTheme.colorScheme.onError,
-                        ),
-                    ) {
-                        Text("停止抓包", maxLines = 1, softWrap = false)
-                    }
-                    FilledTonalButton(
+                    )
+                    XsButton(
+                        text = "打开游戏",
                         onClick = { controller.openInstalledGameWithoutPrivilege() },
+                        style = XsButtonStyle.Primary,
+                        compact = true,
                         modifier = Modifier.weight(1f),
-                    ) {
-                        Text("打开游戏", maxLines = 1, softWrap = false)
-                    }
+                    )
                 } else {
-                    OutlinedButton(
+                    XsButton(
+                        text = "通用抓包取票（免Root/全机型）",
                         onClick = { controller.togglePacketCapture() },
                         enabled = !controller.authBusy,
+                        style = XsButtonStyle.Quiet,
+                        compact = true,
                         modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("通用抓包取票（免Root/全机型）", maxLines = 1, softWrap = false)
-                    }
-                }
-            }
-
-            if (controller.packetCaptureStatusText.isNotBlank()) {
-                Surface(
-                    color = if (controller.packetCaptureRunning) {
-                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLow
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                ) {
-                    val reqSuffix = if (controller.packetCaptureRunning && controller.packetCaptureInspectedCount > 0) {
-                        "\n已监听到 ${controller.packetCaptureInspectedCount} 次冰鸟接口通信"
-                    } else {
-                        ""
-                    }
-                    Text(
-                        text = controller.packetCaptureStatusText + reqSuffix,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (controller.packetCaptureRunning) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
                     )
                 }
             }
 
-            if (controller.authBusy && controller.webLoginUrl.isNotEmpty()) {
-                OutlinedButton(
-                    onClick = { controller.cancelWebLogin() },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("取消等待网页登录")
+            if (controller.packetCaptureStatusText.isNotBlank()) {
+                val reqSuffix = if (controller.packetCaptureRunning && controller.packetCaptureInspectedCount > 0) {
+                    "\n已监听到 ${controller.packetCaptureInspectedCount} 次冰鸟接口通信"
+                } else {
+                    ""
                 }
+                XsNoteBanner(
+                    message = controller.packetCaptureStatusText + reqSuffix,
+                    tone = if (controller.packetCaptureRunning) XsNoteTone.Attention else XsNoteTone.Neutral,
+                )
+            }
+
+            if (controller.authBusy && controller.webLoginUrl.isNotEmpty()) {
+                XsButton(
+                    text = "取消等待网页登录",
+                    onClick = { controller.cancelWebLogin() },
+                    style = XsButtonStyle.Outline,
+                    compact = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
             if (controller.detectedTokens.isNotEmpty()) {
+                HorizontalDivider(thickness = 1.dp, color = xs.line)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     controller.detectedTokens.forEachIndexed { idx, tok ->
                         val isSel = idx == controller.selectedTokenIndex
                         Surface(
-                            onClick = { controller.selectedTokenIndex = idx },
-                            color = if (isSel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isSel) xs.tile else xs.bg,
+                            border = BorderStroke(
+                                width = if (isSel) 1.5.dp else 1.dp,
+                                color = if (isSel) xs.pinkText else xs.line,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { controller.selectedTokenIndex = idx },
                         ) {
-                            Text(
-                                text = tok.displaySummary(),
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (isSel) XsDot(size = 7.dp, color = xs.pink)
+                                Text(
+                                    text = tok.displaySummary(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = xs.text,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { controller.startChannelHubAuth() },
-                            enabled = !controller.authBusy,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text("使用选中票据登录星枢")
-                        }
-                    }
+                    XsButton(
+                        text = "使用选中票据登录星枢",
+                        onClick = { controller.startChannelHubAuth() },
+                        enabled = !controller.authBusy,
+                        style = XsButtonStyle.Primary,
+                        compact = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     OutlinedTextField(
                         value = controller.qqLinkInput,
                         onValueChange = { controller.qqLinkInput = it },
                         label = { Text("QQ Bot 登录链接（可选）") },
                         placeholder = { Text("粘贴 QQ 中收到的星枢官方 /login 授权链接") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = tfColors,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedButton(
+                    XsButton(
+                        text = "将选中票据绑定到 QQ",
                         onClick = { controller.bindQqLinkWithSelectedToken() },
                         enabled = !controller.authBusy && controller.qqLinkInput.isNotBlank(),
+                        style = XsButtonStyle.Outline,
+                        compact = true,
                         modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("将选中票据绑定到 QQ")
-                    }
+                    )
                 }
             }
 
-            if (controller.boundSession != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
+            if (session != null) {
+                HorizontalDivider(thickness = 1.dp, color = xs.line)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    XsButton(
+                        text = "刷新云端档案",
                         onClick = { controller.refreshCloudAccountAsync() },
+                        style = XsButtonStyle.Outline,
+                        compact = true,
                         modifier = Modifier.weight(1f),
-                    ) {
-                        Text("刷新云端档案")
-                    }
-                    OutlinedButton(
+                    )
+                    XsButton(
+                        text = "退出账号",
                         onClick = { controller.logoutAccount() },
+                        style = XsButtonStyle.Danger,
+                        compact = true,
                         modifier = Modifier.weight(1f),
-                    ) {
-                        Text("退出账号")
-                    }
+                    )
                 }
             }
         }
@@ -331,28 +377,28 @@ private fun SettingsAccountSyncCard(controller: AppController) {
 }
 
 @Composable
-private fun SettingsRoomGuidanceCard() {
-    // 3. In-Game Room Guidance Card
-    OutlinedCard(
-        colors = CardDefaults.outlinedCardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
-        ),
-        shape = MaterialTheme.shapes.large,
+private fun SettingsRoomGuidanceSection() {
+    val xs = XsPalette
+    XsCard(
+        containerColor = xs.surface,
+        contentPadding = PaddingValues(16.dp),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.Top,
         ) {
-            Icon(Icons.Rounded.Gamepad, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("关于游戏内开房与房间控制", style = MaterialTheme.typography.titleMedium)
+            XsTileIcon(icon = Icons.Rounded.Gamepad, size = 38.dp, active = false)
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = "关于游戏内开房与房间控制",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = xs.text,
+                )
                 Text(
                     text = "为避免进游戏前创建云端房间被官服回收，现已取消云端预开房，统一改为进入游戏大厅后在游戏内直接建房、改房与开局。",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = xs.text3,
                 )
             }
         }
@@ -360,38 +406,77 @@ private fun SettingsRoomGuidanceCard() {
 }
 
 @Composable
-private fun SettingsUpdateAndDiagCard(controller: AppController) {
-    // 4. Storage, Updates & Diagnostics Card
-    OutlinedCard(
-        colors = CardDefaults.outlinedCardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-        ),
-        shape = MaterialTheme.shapes.large,
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("应用更新、缓存与诊断", style = MaterialTheme.typography.titleMedium)
+private fun SettingsUpdateAndDiagSection(controller: AppController) {
+    val xs = XsPalette
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        XsSectionHeader(
+            title = "更新、缓存与诊断",
+            rightText = "v${BuildConfig.VERSION_NAME}",
+        )
+        XsCard(contentPadding = PaddingValues(16.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                XsTileIcon(icon = Icons.Rounded.SystemUpdate, size = 38.dp, active = false)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "星枢启动器 v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · ${controller.updateStatusText}",
+                        text = "星枢启动器 v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = xs.text,
+                    )
+                    Text(
+                        text = controller.updateStatusText,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = xs.text3,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
 
+            HorizontalDivider(thickness = 1.dp, color = xs.line)
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("接收测试预览版更新", style = MaterialTheme.typography.bodyMedium)
-                Switch(
+                Text(
+                    text = "接收测试预览版更新",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = xs.text,
+                )
+                XsSwitch(
                     checked = controller.previewUpdates,
                     onCheckedChange = { controller.setPreviewUpdatesEnabled(it) },
+                )
+            }
+
+            HorizontalDivider(thickness = 1.dp, color = xs.line)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                XsButton(
+                    text = "新手引导",
+                    onClick = { controller.openOnboardingWizard(step = OnboardingGuideStep.WELCOME.index) },
+                    style = XsButtonStyle.Quiet,
+                    compact = true,
+                    modifier = Modifier.weight(1f),
+                )
+                XsButton(
+                    text = "无线调试分屏教程",
+                    onClick = {
+                        controller.openOnboardingWizard(
+                            step = OnboardingGuideStep.AUTHORIZE.index,
+                            authMethod = AuthGuideMethod.WIRELESS_ADB.id,
+                        )
+                    },
+                    style = XsButtonStyle.Outline,
+                    compact = true,
+                    modifier = Modifier.weight(1.3f),
                 )
             }
 
@@ -399,88 +484,72 @@ private fun SettingsUpdateAndDiagCard(controller: AppController) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FilledTonalButton(
-                    onClick = { controller.openOnboardingWizard(step = OnboardingGuideStep.WELCOME.index) },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("新手引导", maxLines = 1)
-                }
-                OutlinedButton(
-                    onClick = {
-                        controller.openOnboardingWizard(
-                            step = OnboardingGuideStep.AUTHORIZE.index,
-                            authMethod = AuthGuideMethod.WIRELESS_ADB.id,
-                        )
-                    },
-                    modifier = Modifier.weight(1.3f),
-                ) {
-                    Text("无线调试分屏教程", maxLines = 1)
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilledTonalButton(
+                XsButton(
+                    text = "检查新版更新",
                     onClick = { controller.checkAssistantUpdate(silent = false) },
+                    style = XsButtonStyle.Primary,
+                    compact = true,
                     modifier = Modifier.weight(1f),
-                ) {
-                    Text("检查新版更新")
-                }
-                OutlinedButton(
+                )
+                XsButton(
+                    text = "清理 ${PayloadDownloadManager.formatBytes(controller.cacheBytes)}",
                     onClick = { controller.clearDownloadCache() },
+                    style = XsButtonStyle.Outline,
+                    leadingIcon = Icons.Rounded.CleaningServices,
+                    compact = true,
                     modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("清理 ${PayloadDownloadManager.formatBytes(controller.cacheBytes)}")
-                }
+                )
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedButton(
+                XsButton(
+                    text = "保存诊断日志",
                     onClick = { controller.exportDiagnosticLog() },
+                    style = XsButtonStyle.Quiet,
+                    leadingIcon = Icons.Rounded.SaveAlt,
+                    compact = true,
                     modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Rounded.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("保存诊断日志")
-                }
-                OutlinedButton(
+                )
+                XsButton(
+                    text = "复制诊断文本",
                     onClick = { controller.copyDiagnosticLogToClipboard() },
+                    style = XsButtonStyle.Quiet,
+                    leadingIcon = Icons.Rounded.Info,
+                    compact = true,
                     modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("复制诊断文本")
-                }
+                )
             }
         }
     }
 }
 
 @Composable
-private fun SettingsRepositoryCard(controller: AppController) {
-    // 5. Open-Source Repository & Project Origin Card
-    OutlinedCard(
-        colors = CardDefaults.outlinedCardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-        ),
-        shape = MaterialTheme.shapes.large,
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Rounded.Code, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("开源仓库与项目来源", style = MaterialTheme.typography.titleMedium)
+private fun SettingsRepositorySection(controller: AppController) {
+    val xs = XsPalette
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        XsSectionHeader(title = "关于与开源仓库")
+        XsCard(contentPadding = PaddingValues(16.dp)) {
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                XsTileIcon(icon = Icons.Rounded.Code, size = 38.dp, active = true)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "AstralParty-XingShu（星枢）",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Black,
+                        ),
+                        color = xs.text,
+                    )
                     Text(
                         text = "星枢手机版（AstralParty-XingShu-Android）源自开源项目 AstralParty-XingShu（星枢），现作为独立手机版仓库持续维护，遵循《AstralParty-XingShu 许可与合理使用条款》。",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = xs.text3,
                     )
                 }
             }
@@ -489,32 +558,32 @@ private fun SettingsRepositoryCard(controller: AppController) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FilledTonalButton(
+                XsButton(
+                    text = "手机版仓库",
                     onClick = { controller.openExternalBrowser("https://github.com/Breezecaresses/AstralParty-XingShu-Android") },
+                    style = XsButtonStyle.Outline,
+                    leadingIcon = Icons.Rounded.OpenInNew,
+                    compact = true,
                     modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("手机版仓库", maxLines = 1)
-                }
-                OutlinedButton(
+                )
+                XsButton(
+                    text = "桌面/主仓库",
                     onClick = { controller.openExternalBrowser("https://github.com/Breezecaresses/AstralParty-XingShu") },
+                    style = XsButtonStyle.Outline,
+                    leadingIcon = Icons.Rounded.OpenInNew,
+                    compact = true,
                     modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("桌面/主仓库", maxLines = 1)
-                }
+                )
             }
 
-            OutlinedButton(
+            XsButton(
+                text = "星枢在线网页工坊 · QQ 群 1080908767",
                 onClick = { controller.openExternalBrowser("https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/") },
+                style = XsButtonStyle.Quiet,
+                leadingIcon = Icons.Rounded.Public,
+                compact = true,
                 modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(Icons.Rounded.Public, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("访问星枢在线网页工坊 · 社区反馈 QQ 群 1080908767")
-            }
+            )
         }
     }
 }

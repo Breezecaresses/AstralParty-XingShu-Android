@@ -1,7 +1,6 @@
 package app.xingshu.installer
 
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
@@ -29,7 +28,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -46,29 +44,23 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Usb
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -77,7 +69,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
@@ -85,7 +76,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,6 +93,7 @@ internal fun XingShuMobileApp(controller: AppController) {
         customHex = controller.customThemeHex,
         brightnessMode = controller.brightnessMode,
     ) {
+        val xs = XsPalette
         val snackbarHostState = remember { SnackbarHostState() }
         val currentSnack = controller.snackbarMessage
         LaunchedEffect(currentSnack) {
@@ -125,32 +117,44 @@ internal fun XingShuMobileApp(controller: AppController) {
             }
         }
 
+        val snackbarHost: @Composable () -> Unit = {
+            SnackbarHost(hostState = snackbarHostState) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    containerColor = xs.raised,
+                    contentColor = xs.onRaised,
+                    actionColor = xs.yellow,
+                    shape = RoundedCornerShape(14.dp),
+                )
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
+                .background(xs.bg),
         ) {
+            // Desktop Hub-aligned paper/night veil over optional user background image
             controller.wallpaperBitmap?.let { wall ->
                 Image(
                     bitmap = wall,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .alpha(controller.wallpaperAlpha),
+                    modifier = Modifier.fillMaxSize(),
                 )
+                val veilAlpha = (1f - controller.wallpaperAlpha).coerceIn(0.68f, 0.94f)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background.copy(alpha = 0.55f)),
+                        .background(xs.bg.copy(alpha = veilAlpha)),
                 )
             }
 
             if (isTablet) {
                 Scaffold(
                     containerColor = Color.Transparent,
-                    contentColor = MaterialTheme.colorScheme.onBackground,
-                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                    contentColor = xs.text,
+                    snackbarHost = snackbarHost,
                 ) { innerPadding ->
                     Row(
                         modifier = Modifier
@@ -181,51 +185,13 @@ internal fun XingShuMobileApp(controller: AppController) {
                 }
             } else {
                 Scaffold(
-                    containerColor = if (hasWallpaper) Color.Transparent else MaterialTheme.colorScheme.background,
-                    contentColor = MaterialTheme.colorScheme.onBackground,
-                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                    containerColor = Color.Transparent,
+                    contentColor = xs.text,
+                    snackbarHost = snackbarHost,
                     topBar = {
-                        TopAppBar(
-                            colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (hasWallpaper) 0.78f else 0.96f),
-                            ),
-                            title = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Image(
-                                        painter = painterResource(id = R.drawable.ic_xingshu_brand),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(28.dp),
-                                    )
-                                    Column {
-                                        Text(
-                                            text = "星枢启动器",
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        )
-                                        Text(
-                                            text = controller.selectedChannel()?.label ?: "吉星派对",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            },
-                            actions = {
-                                AssistChip(
-                                    onClick = { controller.showConnectSheet = true },
-                                    label = { Text(controller.privilegeChipLabel()) },
-                                    leadingIcon = {
-                                        Icon(
-                                            if (controller.useRoot && controller.rootConnected) Icons.Rounded.AdminPanelSettings else Icons.Rounded.Usb,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    },
-                                    modifier = Modifier.padding(end = 10.dp),
-                                )
-                            },
+                        XingShuMobileTopBar(
+                            controller = controller,
+                            hasWallpaper = hasWallpaper,
                         )
                     },
                     bottomBar = {
@@ -246,12 +212,13 @@ internal fun XingShuMobileApp(controller: AppController) {
                     }
                 }
             }
+
             if (controller.showOnboardingWizard) {
                 OnboardingGuideOverlay(controller = controller)
             }
         }
 
-        // Authorization Sheet / Dialog: Root / Wireless Debugging / Shizuku
+        // 1. Privilege Authorization Modal: Root / Wireless Debugging / Shizuku
         if (controller.showConnectSheet) {
             if (isTablet) {
                 Dialog(
@@ -259,39 +226,47 @@ internal fun XingShuMobileApp(controller: AppController) {
                     properties = DialogProperties(usePlatformDefaultWidth = false),
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 6.dp,
+                        shape = RoundedCornerShape(22.dp),
+                        color = xs.surface,
+                        contentColor = xs.text,
+                        border = BorderStroke(1.dp, xs.outline),
+                        shadowElevation = 0.dp,
+                        tonalElevation = 0.dp,
                         modifier = Modifier
                             .padding(horizontal = 24.dp, vertical = 16.dp)
-                            .widthIn(max = 820.dp)
+                            .widthIn(max = 840.dp)
                             .heightIn(max = (config.screenHeightDp * 0.92f).dp),
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 20.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                                .padding(horizontal = 24.dp, vertical = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text("配置本地文件访问授权", style = MaterialTheme.typography.titleLarge)
+                                Text(
+                                    text = "本地文件访问授权",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = xs.text,
+                                )
                                 IconButton(onClick = { controller.showConnectSheet = false }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "关闭")
+                                    Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = xs.text2)
                                 }
                             }
                             Text(
-                                text = "纯启动游戏无需授权；管理 ${controller.officialModules.size} 项官方模组、安装核心插件或使用自定义功能时，可任选 Root / 无线调试 / Shizuku：",
+                                text = "纯启动原版游戏无需授权；管理 ${controller.officialModules.size} 项官方模组、安装核心插件或使用自定义功能时，可任选 Root / 无线调试 / Shizuku：",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = xs.text3,
                             )
+                            HorizontalDivider(thickness = 1.dp, color = xs.line)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
                                 verticalAlignment = Alignment.Top,
                             ) {
                                 Column(
@@ -316,235 +291,393 @@ internal fun XingShuMobileApp(controller: AppController) {
                 ModalBottomSheet(
                     onDismissRequest = { controller.showConnectSheet = false },
                     sheetState = sheetState,
+                    modifier = Modifier.statusBarsPadding(),
+                    containerColor = xs.surface,
+                    contentColor = xs.text,
+                    shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+                    tonalElevation = 0.dp,
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                            .padding(horizontal = 20.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text("配置本地文件访问授权", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            text = "纯启动游戏无需授权；当你需要安装/卸载「星枢官方插件 Mod」、管理 ${controller.officialModules.size} 项官方模组或使用自定义功能时，请选择以下任一授权方式：",
+                            text = "本地文件访问授权",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = xs.text,
+                        )
+                        Text(
+                            text = "纯启动原版游戏无需授权；需要安装/卸载星枢核心插件、管理 ${controller.officialModules.size} 项官方模组或使用自定义功能时，请任选一种授权通道：",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = xs.text3,
                         )
                         RootAuthCard(controller)
                         WirelessAdbAuthCard(controller)
                         ShizukuAuthCard(controller)
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(18.dp))
                     }
                 }
             }
         }
 
-        // Conflict Backup Confirm Dialog
+        // 2. Conflict Backup Confirm Dialog
         val conflict = controller.conflictPrompt
         if (conflict != null) {
-            AlertDialog(
+            XsDialog(
+                title = "检测到同定位资源冲突",
                 onDismissRequest = { controller.conflictPrompt = null },
-                title = { Text("检测到同定位资源冲突") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("目标渠道目录存在其他同定位插件（如旧版 APX）或非本版缓存。继续后将自动按 SHA-256 备份原文件，清理冲突并安装「星枢官方插件 Mod」。")
-                        Text(
-                            text = conflict.summary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                footer = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    ) {
+                        XsButton(
+                            text = "暂不安装",
+                            onClick = { controller.conflictPrompt = null },
+                            style = XsButtonStyle.Quiet,
+                            compact = true,
+                        )
+                        XsButton(
+                            text = "备份冲突并安装",
+                            onClick = {
+                                controller.conflictPrompt = null
+                                controller.installOrRestoreCorePlugin(restore = false, conflictHash = conflict.hash)
+                            },
+                            style = XsButtonStyle.Primary,
+                            compact = true,
                         )
                     }
                 },
-                dismissButton = {
-                    TextButton(onClick = { controller.conflictPrompt = null }) {
-                        Text("暂不安装")
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            controller.conflictPrompt = null
-                            controller.installOrRestoreCorePlugin(restore = false, conflictHash = conflict.hash)
-                        },
-                    ) {
-                        Text("备份冲突并安装")
-                    }
-                },
-            )
+            ) {
+                Text(
+                    text = "目标渠道目录存在其他同定位插件（如旧版 APX）或非本版缓存。继续后将自动按 SHA-256 备份原文件，清理冲突并安装「星枢官方插件 Mod」。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = xs.text2,
+                )
+                XsNoteBanner(
+                    message = conflict.summary,
+                    tone = XsNoteTone.Attention,
+                )
+            }
         }
 
-        // Manual Core Bundle Replace Confirm Dialog
+        // 3. Manual Core Bundle Replace Confirm Dialog
         val manualPrompt = controller.manualCorePrompt
         if (manualPrompt != null) {
-            AlertDialog(
+            XsDialog(
+                title = "确认手动替换核心插件",
                 onDismissRequest = { controller.dismissManualCorePrompt() },
-                title = { Text("确认手动替换核心插件文件") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("即将用本地选择的 UnityFS 核心文件替换目标游戏缓存，替换前会自动备份当前文件，随时可点击「还原原版」恢复。")
-                        Text(
-                            text = "目标渠道：${manualPrompt.channelLabel}（${manualPrompt.packageName}）\n"
-                                + "文件名：${manualPrompt.fileName}\n"
-                                + "体积：${PayloadDownloadManager.formatBytes(manualPrompt.sizeBytes)}\n"
-                                + "SHA-256：${manualPrompt.sha256.take(16)}…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = "请确认游戏已彻底退出后再继续。",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { controller.dismissManualCorePrompt() }) {
-                        Text("取消")
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = { controller.confirmManualCoreReplace() },
+                footer = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     ) {
-                        Text("确认替换")
+                        XsButton(
+                            text = "取消",
+                            onClick = { controller.dismissManualCorePrompt() },
+                            style = XsButtonStyle.Quiet,
+                            compact = true,
+                        )
+                        XsButton(
+                            text = "确认替换",
+                            onClick = { controller.confirmManualCoreReplace() },
+                            style = XsButtonStyle.Primary,
+                            compact = true,
+                        )
                     }
                 },
-            )
+            ) {
+                Text(
+                    text = "即将用本地选择的 UnityFS 核心文件替换目标游戏缓存，替换前会自动备份当前文件，随时可点击「还原原版」恢复。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = xs.text2,
+                )
+                Surface(
+                    color = xs.tile,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "目标渠道：${manualPrompt.channelLabel}（${manualPrompt.packageName}）\n"
+                            + "文件名：${manualPrompt.fileName}\n"
+                            + "体积：${PayloadDownloadManager.formatBytes(manualPrompt.sizeBytes)}\n"
+                            + "SHA-256：${manualPrompt.sha256.take(16)}…",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = xs.tileFg,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+                XsNoteBanner(
+                    message = "请确认游戏已彻底退出后再继续替换。",
+                    tone = XsNoteTone.Attention,
+                )
+            }
         }
 
-        // App Self-Update Dialog
+        // 4. App Self-Update Dialog
         val upd = controller.availableUpdate
         if (controller.showUpdateModal && upd != null) {
             val verText = runCatching { upd.version() }.getOrDefault("")
             val notesText = runCatching { upd.notes() }.getOrDefault("")
-            AlertDialog(
+            XsDialog(
+                title = "发现新版星枢 v$verText",
                 onDismissRequest = { if (!controller.updateDownloading) controller.showUpdateModal = false },
-                title = { Text("发现新版星枢启动器 v$verText") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("当前版本：v${BuildConfig.VERSION_NAME} → 目标版本：v$verText")
-                        if (notesText.isNotBlank()) {
-                            Text(
-                                text = notesText.take(600),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        if (controller.updateDownloading || controller.updateVerifying) {
-                            Text(controller.updateStatusText, style = MaterialTheme.typography.bodySmall)
-                            if (controller.updateVerifying) {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            } else {
-                                LinearProgressIndicator(
-                                    progress = { (controller.updateProgressPct / 100f).coerceIn(0f, 1f) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                        }
-                    }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = { controller.showUpdateModal = false },
-                        enabled = !controller.updateDownloading,
+                footer = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     ) {
-                        Text("稍后再说")
+                        XsButton(
+                            text = "稍后再说",
+                            onClick = { controller.showUpdateModal = false },
+                            enabled = !controller.updateDownloading,
+                            style = XsButtonStyle.Quiet,
+                            compact = true,
+                        )
+                        XsButton(
+                            text = if (controller.updateDownloading) "正在更新…" else "下载并安装",
+                            onClick = { controller.downloadAvailableUpdate() },
+                            enabled = !controller.updateDownloading && !controller.updateVerifying,
+                            loading = controller.updateDownloading || controller.updateVerifying,
+                            style = XsButtonStyle.Primary,
+                            compact = true,
+                        )
                     }
                 },
-                confirmButton = {
-                    Button(
-                        onClick = { controller.downloadAvailableUpdate() },
-                        enabled = !controller.updateDownloading && !controller.updateVerifying,
-                    ) {
-                        Text(if (controller.updateDownloading) "正在更新…" else "下载并安装")
-                    }
-                },
-            )
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    XsTag("v${BuildConfig.VERSION_NAME}", tone = XsTagTone.Plain)
+                    Text("→", color = xs.text3)
+                    XsTag("v$verText", tone = XsTagTone.Attention)
+                }
+                if (notesText.isNotBlank()) {
+                    Text(
+                        text = notesText.take(600),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = xs.text2,
+                    )
+                }
+                if (controller.updateDownloading || controller.updateVerifying) {
+                    Text(
+                        text = controller.updateStatusText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = xs.text2,
+                    )
+                    XsStepProgressBar(
+                        progress = if (controller.updateVerifying) null else (controller.updateProgressPct / 100f).coerceIn(0f, 1f),
+                        onDark = false,
+                    )
+                }
+            }
         }
 
-        // QQ Quick Login Dialog
+        // 5. QQ Quick Login Dialog
         if (controller.pendingQqHandoff.isNotEmpty()) {
             val session = controller.boundSession
             val selectedTok = controller.detectedTokens.getOrNull(controller.selectedTokenIndex)
             val nativeTok = selectedTok?.takeIf { it.nativeSupported }
                 ?: controller.detectedTokens.firstOrNull { it.nativeSupported }
-            AlertDialog(
+            XsDialog(
+                title = "QQ 快速绑定授权",
                 onDismissRequest = { controller.dismissQqHandoff() },
-                title = { Text("QQ 快速绑定授权") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("请求来源：${controller.pendingQqRequester}")
+                footer = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    ) {
+                        if (session == null && nativeTok == null) {
+                            if (controller.isPrivilegeReady()) {
+                                XsButton(
+                                    text = if (controller.authBusy) "扫描中…" else "扫描日志",
+                                    onClick = { controller.scanChannelTokens() },
+                                    enabled = !controller.authBusy,
+                                    style = XsButtonStyle.Outline,
+                                    compact = true,
+                                )
+                            } else {
+                                XsButton(
+                                    text = if (controller.packetCaptureRunning) "停止抓包" else "通用抓包",
+                                    onClick = { controller.togglePacketCapture() },
+                                    enabled = !controller.authBusy,
+                                    style = XsButtonStyle.Outline,
+                                    compact = true,
+                                )
+                            }
+                        } else {
+                            XsButton(
+                                text = "取消",
+                                onClick = { controller.dismissQqHandoff() },
+                                style = XsButtonStyle.Quiet,
+                                compact = true,
+                            )
+                        }
+
                         if (session != null) {
-                            Text("当前星枢账号：${session.nick} (UID ${session.uid})")
-                            Text("确认后即可将当前账号绑定至 QQ。", style = MaterialTheme.typography.bodySmall)
+                            XsButton(
+                                text = "确认绑定 QQ",
+                                onClick = { controller.bindQqWithCurrentSession() },
+                                enabled = !controller.authBusy,
+                                style = XsButtonStyle.Primary,
+                                compact = true,
+                            )
                         } else if (nativeTok != null) {
-                            Text("已识别渠道票据：${nativeTok.displaySummary()}", style = MaterialTheme.typography.bodySmall)
-                            Text("点击下方按钮可直接用该渠道账号绑定 QQ 并同步登录星枢。", style = MaterialTheme.typography.bodySmall)
-                        } else {
-                            if (controller.authStatusText.isNotBlank()) {
-                                Text(controller.authStatusText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                            }
-                            if (controller.packetCaptureStatusText.isNotBlank()) {
-                                Text(controller.packetCaptureStatusText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
-                            }
-                            Text("可使用免 Root「通用抓包取票」（全机型适用），或扫描渠道日志 / 网页授权登录星枢。", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                },
-                dismissButton = {
-                    if (session == null && nativeTok == null) {
-                        if (controller.isPrivilegeReady()) {
-                            TextButton(
-                                onClick = { controller.scanChannelTokens() },
+                            XsButton(
+                                text = "使用票据绑定 QQ",
+                                onClick = {
+                                    val idx = controller.detectedTokens.indexOf(nativeTok)
+                                    if (idx >= 0) controller.selectedTokenIndex = idx
+                                    controller.bindQqHandoffWithSelectedToken()
+                                },
                                 enabled = !controller.authBusy,
-                            ) {
-                                Text(if (controller.authBusy) "扫描中…" else "扫描日志")
-                            }
+                                style = XsButtonStyle.Primary,
+                                compact = true,
+                            )
                         } else {
-                            TextButton(
-                                onClick = { controller.togglePacketCapture() },
-                                enabled = !controller.authBusy,
-                            ) {
-                                Text(if (controller.packetCaptureRunning) "停止抓包" else "通用抓包")
-                            }
-                        }
-                    } else {
-                        TextButton(onClick = { controller.dismissQqHandoff() }) {
-                            Text("取消")
-                        }
-                    }
-                },
-                confirmButton = {
-                    if (session != null) {
-                        Button(
-                            onClick = { controller.bindQqWithCurrentSession() },
-                            enabled = !controller.authBusy,
-                        ) {
-                            Text("确认绑定 QQ")
-                        }
-                    } else if (nativeTok != null) {
-                        Button(
-                            onClick = {
-                                val idx = controller.detectedTokens.indexOf(nativeTok)
-                                if (idx >= 0) controller.selectedTokenIndex = idx
-                                controller.bindQqHandoffWithSelectedToken()
-                            },
-                            enabled = !controller.authBusy,
-                        ) {
-                            Text("使用渠道票据绑定 QQ")
-                        }
-                    } else {
-                        Button(
-                            onClick = {
-                                controller.activeTab = NavTab.SETTINGS
-                                controller.startWebLogin()
-                            },
-                        ) {
-                            Text("去登录星枢")
+                            XsButton(
+                                text = "去登录星枢",
+                                onClick = {
+                                    controller.activeTab = NavTab.SETTINGS
+                                    controller.startWebLogin()
+                                },
+                                style = XsButtonStyle.Primary,
+                                compact = true,
+                            )
                         }
                     }
                 },
-            )
+            ) {
+                Text(
+                    text = "请求来源：${controller.pendingQqRequester}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = xs.text,
+                )
+                if (session != null) {
+                    Text(
+                        text = "当前星枢账号：${session.nick} (UID ${session.uid})",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = xs.text2,
+                    )
+                    Text(
+                        text = "确认后即可将当前账号绑定至 QQ。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = xs.text3,
+                    )
+                } else if (nativeTok != null) {
+                    XsNoteBanner(
+                        title = "已识别渠道票据",
+                        message = "${nativeTok.displaySummary()}\n点击下方按钮可直接用该渠道账号绑定 QQ 并同步登录星枢。",
+                        tone = XsNoteTone.Neutral,
+                    )
+                } else {
+                    if (controller.authStatusText.isNotBlank()) {
+                        XsNoteBanner(message = controller.authStatusText, tone = XsNoteTone.Neutral)
+                    }
+                    if (controller.packetCaptureStatusText.isNotBlank()) {
+                        XsNoteBanner(message = controller.packetCaptureStatusText, tone = XsNoteTone.Attention)
+                    }
+                    Text(
+                        text = "可使用免 Root「通用抓包取票」（全机型适用），或扫描渠道日志 / 网页授权登录星枢。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = xs.text3,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun XingShuMobileTopBar(
+    controller: AppController,
+    hasWallpaper: Boolean,
+) {
+    val xs = XsPalette
+    val privReady = controller.isPrivilegeReady()
+    val channelName = controller.selectedChannel()?.label ?: "吉星派对"
+    Surface(
+        color = xs.bg.copy(alpha = if (hasWallpaper) 0.86f else 1f),
+        contentColor = xs.text,
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.statusBarsPadding()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(58.dp)
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    XsBrandMark(
+                        size = 28.dp,
+                        tint = xs.text,
+                        cutoutBg = xs.bg,
+                    )
+                    Text(
+                        text = "星枢",
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontFamily = FontFamily.Serif,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Black,
+                        ),
+                        color = xs.text,
+                        maxLines = 1,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(16.dp)
+                            .background(xs.line),
+                    )
+                    Text(
+                        text = channelName,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        color = xs.text3,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Surface(
+                    onClick = { controller.showConnectSheet = true },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (privReady) xs.surface else xs.noteBg,
+                    border = BorderStroke(1.dp, if (privReady) xs.line else xs.noteLine),
+                    shadowElevation = 0.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        XsStatusSquare(ok = privReady, size = 16.dp)
+                        Text(
+                            text = controller.privilegeChipLabel(),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (privReady) xs.text else xs.noteFg,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(thickness = 1.dp, color = xs.line)
         }
     }
 }
@@ -572,290 +705,292 @@ private fun ActiveScreenHost(
 
 @Composable
 private fun RootAuthCard(controller: AppController) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(16.dp),
+    val xs = XsPalette
+    val active = controller.useRoot && controller.rootConnected
+    XsCard(
+        containerColor = xs.bg,
+        borderColor = if (active) xs.outlineStrong else xs.line,
+        cornerRadius = 16.dp,
+        contentPadding = PaddingValues(14.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    Icons.Rounded.AdminPanelSettings,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text("Root 超级用户授权（模拟器 / 已 Root 设备）", style = MaterialTheme.typography.titleMedium)
-            }
-            Text(
-                text = when {
-                    controller.useRoot && controller.rootConnected ->
-                        "当前已获取 Root (su) 超级用户授权，可直接高速读写游戏目录。"
-                    controller.rootManagerLabel != null && !controller.rootBinaryDetected ->
-                        "检测到已安装 ${controller.rootManagerLabel}（KernelSU/APatch 会在授权前隐藏 su）。点下方请求授权，或先在 ${controller.rootManagerLabel} →「超级用户」开启「星枢启动器」开关。"
-                    controller.rootBinaryDetected ->
-                        "已检测到系统 su，点击下方按钮并允许超级用户授权即可完成连接。"
-                    else ->
-                        "未探测到公开 su：若使用 KernelSU/Magisk 可点击尝试拉起授权；电脑模拟器也可在「设置 → 开启手机 Root 权限」后使用。"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = if (controller.rootBinaryDetected || controller.rootManagerLabel != null) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
+            XsTileIcon(
+                icon = Icons.Rounded.AdminPanelSettings,
+                size = 36.dp,
+                active = active,
             )
-            if (controller.rootStatusMessage.isNotBlank()) {
-                Surface(
-                    color = if (controller.rootStatusError) {
-                        MaterialTheme.colorScheme.errorContainer
-                    } else {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = controller.rootStatusMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (controller.rootStatusError) {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        } else {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        },
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    )
-                }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Root 超级用户授权",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = xs.text,
+                )
+                Text(
+                    text = "模拟器 / 已 Root 设备",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = xs.text3,
+                )
             }
-            if (controller.rootManagerPackage != null && !(controller.useRoot && controller.rootConnected)) {
-                FilledTonalButton(
-                    onClick = { controller.openRootManager() },
-                    enabled = !controller.busy,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("打开 ${controller.rootManagerLabel ?: "Root 管理器"} 授权")
-                }
-            }
-            Button(
-                onClick = { controller.connectRoot() },
-                enabled = !controller.busy && !controller.rootConnecting,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                if (controller.rootConnecting) {
-                    androidx.compose.material3.CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("正在请求 Root (su) 授权…")
-                } else {
-                    Text(if (controller.useRoot && controller.rootConnected) "重新验证 Root 授权" else "请求 Root (su) 权限")
-                }
-            }
+            if (active) XsTag("已连接", tone = XsTagTone.Ok)
         }
+        Text(
+            text = when {
+                active ->
+                    "当前已获取 Root (su) 超级用户授权，可直接高速读写游戏目录。"
+                controller.rootManagerLabel != null && !controller.rootBinaryDetected ->
+                    "检测到已安装 ${controller.rootManagerLabel}（KernelSU/APatch 会在授权前隐藏 su）。点下方请求授权，或先在 ${controller.rootManagerLabel} →「超级用户」开启「星枢启动器」开关。"
+                controller.rootBinaryDetected ->
+                    "已检测到系统 su，点击下方按钮并允许超级用户授权即可完成连接。"
+                else ->
+                    "未探测到公开 su：若使用 KernelSU/Magisk 可点击尝试拉起授权；电脑模拟器也可在「设置 → 开启手机 Root 权限」后使用。"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = xs.text2,
+        )
+        if (controller.rootStatusMessage.isNotBlank()) {
+            XsNoteBanner(
+                message = controller.rootStatusMessage,
+                tone = if (controller.rootStatusError) XsNoteTone.Error else XsNoteTone.Neutral,
+            )
+        }
+        if (controller.rootManagerPackage != null && !active) {
+            XsButton(
+                text = "打开 ${controller.rootManagerLabel ?: "Root 管理器"} 授权",
+                onClick = { controller.openRootManager() },
+                enabled = !controller.busy,
+                style = XsButtonStyle.Outline,
+                compact = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        XsButton(
+            text = when {
+                controller.rootConnecting -> "正在请求 Root (su) 授权…"
+                active -> "重新验证 Root 授权"
+                else -> "请求 Root (su) 权限"
+            },
+            onClick = { controller.connectRoot() },
+            enabled = !controller.busy && !controller.rootConnecting,
+            loading = controller.rootConnecting,
+            style = XsButtonStyle.Primary,
+            compact = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 
 @Composable
 private fun WirelessAdbAuthCard(controller: AppController) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(16.dp),
+    val xs = XsPalette
+    val active = !controller.useRoot && !controller.useShizuku && controller.adbConnected
+    val tfColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = xs.outlineStrong,
+        unfocusedBorderColor = xs.outline,
+        focusedTextColor = xs.text,
+        unfocusedTextColor = xs.text,
+        focusedLabelColor = xs.text2,
+        unfocusedLabelColor = xs.text3,
+        cursorColor = xs.pink,
+    )
+    XsCard(
+        containerColor = xs.bg,
+        borderColor = if (active) xs.outlineStrong else xs.line,
+        cornerRadius = 16.dp,
+        contentPadding = PaddingValues(14.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            XsTileIcon(
+                icon = Icons.Rounded.Usb,
+                size = 36.dp,
+                active = active,
+            )
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "本机无线调试（免 Root / 推荐手机端）",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f),
+                    text = "本机无线调试",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = xs.text,
                 )
-                OutlinedButton(
-                    onClick = { controller.openWirelessSettings() },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.heightIn(min = 36.dp),
-                ) {
-                    Text("开发者选项", maxLines = 1, softWrap = false)
-                }
+                Text(
+                    text = "免 Root · 推荐手机端",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = xs.text3,
+                )
             }
-            Text(
-                text = when {
-                    !controller.useRoot && !controller.useShizuku && controller.adbConnected ->
-                        "当前已连接本机无线调试 (${controller.connectedHost})。"
-                    controller.discoveredConnectPort >= 1024 ->
-                        "已自动探测到无线调试端口：${controller.discoveredConnectPort}"
-                    else ->
-                        "打开系统「开发者选项 → 无线调试」开关；首次配对建议使用分屏/小窗，避免切出配对码弹窗导致失效。"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
+            XsButton(
+                text = "开发者选项",
+                onClick = { controller.openWirelessSettings() },
+                style = XsButtonStyle.Outline,
+                compact = true,
+                leadingIcon = Icons.Rounded.Settings,
             )
-            if (controller.wirelessStatusMessage.isNotBlank()) {
-                Surface(
-                    color = if (controller.wirelessStatusError) {
-                        MaterialTheme.colorScheme.errorContainer
-                    } else {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = controller.wirelessStatusMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (controller.wirelessStatusError) {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        } else {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        },
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    )
-                }
-            }
-            OutlinedButton(
-                onClick = {
-                    controller.openOnboardingWizard(
-                        step = OnboardingGuideStep.AUTHORIZE.index,
-                        authMethod = AuthGuideMethod.WIRELESS_ADB.id,
-                    )
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("查看无线调试分屏配对图文教程")
-            }
-            OutlinedTextField(
-                value = controller.connectionPortInput,
-                onValueChange = { controller.connectionPortInput = it.filter(Char::isDigit).take(5) },
-                label = { Text("无线调试连接端口（自动发现时可留空）") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Button(
-                onClick = { controller.connectLocalAdb() },
-                enabled = !controller.busy,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("连接本机无线调试")
-            }
-            HorizontalDivider()
-            Text("首次配对（已配对过可跳过）", style = MaterialTheme.typography.labelMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = controller.pairingPortInput,
-                    onValueChange = { controller.pairingPortInput = it.filter(Char::isDigit).take(5) },
-                    label = { Text("配对端口") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedTextField(
-                    value = controller.pairingCodeInput,
-                    onValueChange = { controller.pairingCodeInput = it.filter(Char::isDigit).take(6) },
-                    label = { Text("6 位配对码") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            FilledTonalButton(
-                onClick = { controller.pairAndConnectLocalAdb() },
-                enabled = !controller.busy,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("配对并自动连接")
-            }
         }
+        Text(
+            text = when {
+                active -> "当前已连接本机无线调试 (${controller.connectedHost})。"
+                controller.discoveredConnectPort >= 1024 -> "已自动探测到无线调试端口：${controller.discoveredConnectPort}"
+                else -> "打开系统「开发者选项 → 无线调试」开关；首次配对建议使用分屏/小窗，避免切出配对码弹窗导致失效。"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = if (active || controller.discoveredConnectPort >= 1024) xs.text else xs.text2,
+        )
+        if (controller.wirelessStatusMessage.isNotBlank()) {
+            XsNoteBanner(
+                message = controller.wirelessStatusMessage,
+                tone = if (controller.wirelessStatusError) XsNoteTone.Error else XsNoteTone.Neutral,
+            )
+        }
+        XsButton(
+            text = "查看无线调试分屏配对图文教程",
+            onClick = {
+                controller.openOnboardingWizard(
+                    step = OnboardingGuideStep.AUTHORIZE.index,
+                    authMethod = AuthGuideMethod.WIRELESS_ADB.id,
+                )
+            },
+            style = XsButtonStyle.Quiet,
+            compact = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = controller.connectionPortInput,
+            onValueChange = { controller.connectionPortInput = it.filter(Char::isDigit).take(5) },
+            label = { Text("无线调试连接端口（自动发现时可留空）") },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            colors = tfColors,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        XsButton(
+            text = "连接本机无线调试",
+            onClick = { controller.connectLocalAdb() },
+            enabled = !controller.busy,
+            style = XsButtonStyle.Primary,
+            compact = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        HorizontalDivider(thickness = 1.dp, color = xs.line)
+        Text(
+            text = "首次配对（已配对过可跳过）",
+            style = MaterialTheme.typography.labelMedium,
+            color = xs.text3,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = controller.pairingPortInput,
+                onValueChange = { controller.pairingPortInput = it.filter(Char::isDigit).take(5) },
+                label = { Text("配对端口") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = tfColors,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+                value = controller.pairingCodeInput,
+                onValueChange = { controller.pairingCodeInput = it.filter(Char::isDigit).take(6) },
+                label = { Text("6 位配对码") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = tfColors,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.weight(1f),
+            )
+        }
+        XsButton(
+            text = "配对并自动连接",
+            onClick = { controller.pairAndConnectLocalAdb() },
+            enabled = !controller.busy,
+            style = XsButtonStyle.Outline,
+            compact = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 
 @Composable
 private fun ShizukuAuthCard(controller: AppController) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(16.dp),
+    val xs = XsPalette
+    val active = controller.useShizuku && controller.remoteBinder != null
+    XsCard(
+        containerColor = xs.bg,
+        borderColor = if (active) xs.outlineStrong else xs.line,
+        cornerRadius = 16.dp,
+        contentPadding = PaddingValues(14.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Shizuku 服务授权", style = MaterialTheme.typography.titleMedium)
-            Text(
-                text = when {
-                    controller.useShizuku && controller.remoteBinder != null ->
-                        "Shizuku 特权服务已连接${if (controller.shizukuModeLabel.isNotBlank()) "（${controller.shizukuModeLabel}）" else ""}。"
-                    controller.shizukuBinderAlive ->
-                        "已检测到后台 Shizuku 服务在线，点击下方按钮一键授权连接（兼容 HyperOS / Android 15–17 直连回退）。"
-                    else ->
-                        "如果你已经在系统后台启动了 Shizuku，可直接一键绑定；小窗模式下若未弹出授权窗建议切回全屏操作。"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            XsTileIcon(
+                icon = Icons.Rounded.Security,
+                size = 36.dp,
+                active = active,
             )
-            if (controller.shizukuStatusMessage.isNotBlank()) {
-                Surface(
-                    color = if (controller.shizukuStatusError) {
-                        MaterialTheme.colorScheme.errorContainer
-                    } else {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Text(
-                        text = controller.shizukuStatusMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (controller.shizukuStatusError) {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        },
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
-                }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Shizuku 服务授权",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = xs.text,
+                )
+                Text(
+                    text = if (active && controller.shizukuModeLabel.isNotBlank()) controller.shizukuModeLabel else "后台特权服务",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = xs.text3,
+                )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilledTonalButton(
-                    onClick = { controller.connectShizuku() },
-                    enabled = !controller.busy && !controller.bindingShizuku,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(
-                        when {
-                            controller.bindingShizuku -> "正在连接 Shizuku…"
-                            controller.useShizuku && controller.remoteBinder != null -> "重新检查 Shizuku"
-                            else -> "连接 Shizuku 服务"
-                        }
-                    )
-                }
-                if (controller.shizukuInstalled && !(controller.useShizuku && controller.remoteBinder != null)) {
-                    OutlinedButton(
-                        onClick = { controller.openShizukuApp() },
-                        enabled = !controller.busy,
-                    ) {
-                        Text("打开 Shizuku")
-                    }
-                }
+            if (active) XsTag("已连接", tone = XsTagTone.Ok)
+        }
+        Text(
+            text = when {
+                active ->
+                    "Shizuku 特权服务已连接${if (controller.shizukuModeLabel.isNotBlank()) "（${controller.shizukuModeLabel}）" else ""}。"
+                controller.shizukuBinderAlive ->
+                    "已检测到后台 Shizuku 服务在线，点击下方按钮一键授权连接（兼容 HyperOS / Android 15–17 直连回退）。"
+                else ->
+                    "如果你已经在系统后台启动了 Shizuku，可直接一键绑定；小窗模式下若未弹出授权窗建议切回全屏操作。"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = xs.text2,
+        )
+        if (controller.shizukuStatusMessage.isNotBlank()) {
+            XsNoteBanner(
+                message = controller.shizukuStatusMessage,
+                tone = if (controller.shizukuStatusError) XsNoteTone.Error else XsNoteTone.Neutral,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            XsButton(
+                text = when {
+                    controller.bindingShizuku -> "正在连接…"
+                    active -> "重新检查 Shizuku"
+                    else -> "连接 Shizuku 服务"
+                },
+                onClick = { controller.connectShizuku() },
+                enabled = !controller.busy && !controller.bindingShizuku,
+                loading = controller.bindingShizuku,
+                style = XsButtonStyle.Primary,
+                compact = true,
+                modifier = Modifier.weight(1f),
+            )
+            if (controller.shizukuInstalled && !active) {
+                XsButton(
+                    text = "打开 Shizuku",
+                    onClick = { controller.openShizukuApp() },
+                    enabled = !controller.busy,
+                    style = XsButtonStyle.Outline,
+                    compact = true,
+                )
             }
         }
     }
@@ -868,13 +1003,17 @@ private fun XingShuTabletSideRail(
     hasWallpaper: Boolean,
     onSelect: (NavTab) -> Unit,
 ) {
+    val xs = XsPalette
     val haptic = LocalHapticFeedback.current
-    val railWidth = if (expanded) 196.dp else 84.dp
+    val railWidth = if (expanded) 204.dp else 82.dp
     val privReady = controller.isPrivilegeReady()
 
     Row(modifier = Modifier.fillMaxHeight()) {
         Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = if (hasWallpaper) 0.84f else 0.96f),
+            color = xs.surface.copy(alpha = if (hasWallpaper) 0.90f else 1f),
+            contentColor = xs.text,
+            shadowElevation = 0.dp,
+            tonalElevation = 0.dp,
             modifier = Modifier
                 .width(railWidth)
                 .fillMaxHeight(),
@@ -884,9 +1023,10 @@ private fun XingShuTabletSideRail(
                     .fillMaxSize()
                     .statusBarsPadding()
                     .navigationBarsPadding()
-                    .padding(horizontal = 10.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(horizontal = 12.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                // Desktop Hub wordmark header
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = if (expanded) Arrangement.spacedBy(10.dp) else Arrangement.Center,
@@ -894,25 +1034,27 @@ private fun XingShuTabletSideRail(
                         .fillMaxWidth()
                         .padding(horizontal = if (expanded) 6.dp else 0.dp, vertical = 4.dp),
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_xingshu_brand),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp)),
+                    XsBrandMark(
+                        size = 32.dp,
+                        tint = xs.text,
+                        cutoutBg = xs.surface,
                     )
                     if (expanded) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "星枢启动器",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                text = "星枢",
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontFamily = FontFamily.Serif,
+                                    fontSize = 21.sp,
+                                    fontWeight = FontWeight.Black,
+                                ),
+                                color = xs.text,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = controller.selectedChannel()?.label ?: "吉星派对",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = xs.text3,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -920,13 +1062,13 @@ private fun XingShuTabletSideRail(
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                HorizontalDivider(thickness = 1.dp, color = xs.line)
 
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     NavTab.entries.forEach { tab ->
                         val selected = tab == controller.activeTab
@@ -937,8 +1079,8 @@ private fun XingShuTabletSideRail(
                             NavTab.CUSTOMIZE -> if (selected) Icons.Rounded.AutoAwesome else Icons.Outlined.AutoAwesome
                             NavTab.SETTINGS -> if (selected) Icons.Rounded.Tune else Icons.Outlined.Tune
                         }
-                        val bg = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f) else Color.Transparent
-                        val fg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        val bg = if (selected) xs.tile else Color.Transparent
+                        val fg = if (selected) xs.text else xs.text3
 
                         Surface(
                             onClick = {
@@ -946,7 +1088,8 @@ private fun XingShuTabletSideRail(
                                 onSelect(tab)
                             },
                             color = bg,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            shadowElevation = 0.dp,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
@@ -954,19 +1097,43 @@ private fun XingShuTabletSideRail(
                                 horizontalArrangement = if (expanded) Arrangement.spacedBy(10.dp) else Arrangement.Center,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                                    .heightIn(min = 44.dp)
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
                             ) {
+                                if (expanded) {
+                                    Box(
+                                        modifier = Modifier.width(10.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (selected) {
+                                            XsDot(size = 8.dp, color = xs.pink)
+                                        }
+                                    }
+                                }
                                 Box {
-                                    Icon(icon, contentDescription = tab.label, tint = fg, modifier = Modifier.size(22.dp))
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = tab.label,
+                                        tint = if (selected) xs.text else xs.text3,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    if (!expanded && selected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .offset(x = (-4).dp, y = (-3).dp),
+                                        ) {
+                                            XsDot(size = 6.dp, color = xs.pink)
+                                        }
+                                    }
                                     if (tab == NavTab.MODS && controller.hasCoreFrameworkUpdate()) {
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)
-                                                .offset(x = 3.dp, y = (-2).dp)
-                                                .size(7.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.tertiary),
-                                        )
+                                                .offset(x = 4.dp, y = (-3).dp),
+                                        ) {
+                                            XsDot(size = 7.dp, color = xs.yellow, borderColor = xs.onYellow)
+                                        }
                                     }
                                 }
                                 if (expanded) {
@@ -974,9 +1141,11 @@ private fun XingShuTabletSideRail(
                                         text = tab.label,
                                         color = fg,
                                         style = MaterialTheme.typography.labelLarge.copy(
+                                            fontSize = 14.sp,
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                         ),
                                         maxLines = 1,
+                                        modifier = Modifier.weight(1f),
                                     )
                                 }
                             }
@@ -984,11 +1153,13 @@ private fun XingShuTabletSideRail(
                     }
                 }
 
+                // Bottom pinned privilege tile
                 Surface(
                     onClick = { controller.showConnectSheet = true },
-                    color = if (privReady) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    color = if (privReady) xs.bg else xs.noteBg,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, if (privReady) xs.line else xs.noteLine),
+                    shadowElevation = 0.dp,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -998,17 +1169,12 @@ private fun XingShuTabletSideRail(
                             .fillMaxWidth()
                             .padding(horizontal = 10.dp, vertical = 10.dp),
                     ) {
-                        Icon(
-                            if (controller.useRoot && controller.rootConnected) Icons.Rounded.AdminPanelSettings else Icons.Rounded.Security,
-                            contentDescription = "授权状态",
-                            tint = if (privReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        XsStatusSquare(ok = privReady, size = 18.dp)
                         if (expanded) {
                             Text(
                                 text = controller.privilegeChipLabel(),
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (privReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                color = if (privReady) xs.text else xs.noteFg,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -1017,7 +1183,7 @@ private fun XingShuTabletSideRail(
                 }
             }
         }
-        VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        VerticalDivider(thickness = 1.dp, color = xs.line)
     }
 }
 
@@ -1028,23 +1194,22 @@ private fun XingShuBottomNavBar(
     hasCoreUpdate: Boolean = false,
     onSelect: (NavTab) -> Unit,
 ) {
+    val xs = XsPalette
     val haptic = LocalHapticFeedback.current
     Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = if (hasWallpaper) 0.90f else 0.99f),
+        color = xs.surface.copy(alpha = if (hasWallpaper) 0.94f else 1f),
+        contentColor = xs.text,
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-            )
+            HorizontalDivider(thickness = 1.dp, color = xs.line)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(62.dp)
-                    .padding(horizontal = 6.dp),
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 NavTab.entries.forEach { tab ->
@@ -1052,28 +1217,12 @@ private fun XingShuBottomNavBar(
                     val interactionSource = remember { MutableInteractionSource() }
                     val pressed by interactionSource.collectIsPressedAsState()
                     val pressScale by animateFloatAsState(
-                        targetValue = if (pressed) 0.88f else 1f,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessMediumLow,
-                        ),
-                        label = "tabScale",
-                    )
-                    val indicatorWidth by animateDpAsState(
-                        targetValue = if (selected) 28.dp else 0.dp,
+                        targetValue = if (pressed) 0.92f else 1f,
                         animationSpec = spring(
                             dampingRatio = Spring.DampingRatioNoBouncy,
                             stiffness = Spring.StiffnessMedium,
                         ),
-                        label = "tabIndicator",
-                    )
-                    val iconOffsetY by animateDpAsState(
-                        targetValue = if (selected) (-2).dp else 0.dp,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessMedium,
-                        ),
-                        label = "tabLift",
+                        label = "xsTabScale",
                     )
                     val icon = when (tab) {
                         NavTab.LAUNCH -> if (selected) Icons.Rounded.PlayCircle else Icons.Outlined.PlayCircle
@@ -1082,24 +1231,20 @@ private fun XingShuBottomNavBar(
                         NavTab.CUSTOMIZE -> if (selected) Icons.Rounded.AutoAwesome else Icons.Outlined.AutoAwesome
                         NavTab.SETTINGS -> if (selected) Icons.Rounded.Tune else Icons.Outlined.Tune
                     }
-                    val contentColor = if (selected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
-                    }
-                    val pressWash = if (pressed) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.09f)
-                    } else {
-                        Color.Transparent
+                    val fg = if (selected) xs.text else xs.text3
+                    val wash = when {
+                        pressed -> xs.press
+                        selected -> xs.tile.copy(alpha = 0.72f)
+                        else -> Color.Transparent
                     }
 
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(62.dp)
-                            .padding(horizontal = 2.dp, vertical = 2.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(pressWash)
+                            .height(54.dp)
+                            .padding(horizontal = 2.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(wash)
                             .clickable(
                                 interactionSource = interactionSource,
                                 indication = null,
@@ -1109,16 +1254,6 @@ private fun XingShuBottomNavBar(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (indicatorWidth > 0.dp) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .width(indicatorWidth)
-                                    .height(3.dp)
-                                    .clip(RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp))
-                                    .background(MaterialTheme.colorScheme.primary),
-                            )
-                        }
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
@@ -1128,32 +1263,37 @@ private fun XingShuBottomNavBar(
                                 Icon(
                                     imageVector = icon,
                                     contentDescription = tab.label,
-                                    tint = contentColor,
-                                    modifier = Modifier
-                                        .size(22.dp)
-                                        .offset(y = iconOffsetY),
+                                    tint = fg,
+                                    modifier = Modifier.size(21.dp),
                                 )
                                 if (tab == NavTab.MODS && hasCoreUpdate) {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
-                                            .offset(x = 3.dp, y = iconOffsetY - 1.dp)
-                                            .size(7.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.tertiary),
-                                    )
+                                            .offset(x = 4.dp, y = (-2).dp),
+                                    ) {
+                                        XsDot(size = 7.dp, color = xs.yellow, borderColor = xs.onYellow)
+                                    }
                                 }
                             }
                             Spacer(modifier = Modifier.height(3.dp))
-                            Text(
-                                text = tab.label,
-                                color = contentColor,
-                                fontSize = 11.sp,
-                                lineHeight = 13.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (selected) {
+                                    XsDot(size = 6.dp, color = xs.pink)
+                                }
+                                Text(
+                                    text = tab.label,
+                                    color = fg,
+                                    fontSize = 11.sp,
+                                    lineHeight = 13.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }

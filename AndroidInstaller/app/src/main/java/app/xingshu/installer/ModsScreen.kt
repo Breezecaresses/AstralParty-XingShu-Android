@@ -1,7 +1,9 @@
 package app.xingshu.installer
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -9,12 +11,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -25,26 +25,16 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
-import androidx.compose.material.icons.rounded.Usb
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.Button
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,27 +45,40 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 @Composable
 internal fun ModsScreen(
     controller: AppController,
     onOpenWorkshop: () -> Unit = {},
 ) {
+    val xs = XsPalette
     var selectedGroup by remember { mutableStateOf("全部") }
     val activeModules = controller.officialModules
     val availableGroups = remember(activeModules) { OfficialModulesCatalog.groupsFor(activeModules) }
     val selected = controller.selectedChannel()
-    val privReady = controller.isPrivilegeReady()
     val coreState = selected?.installState ?: "unverified"
     val enabledCount = activeModules.count { controller.officialModuleStates[it.id] == "enabled" }
     val hasAnyOfficial = controller.officialModuleStates.isNotEmpty() || controller.legacyModuleIds.isNotEmpty()
+    val isLocalTab = controller.modsSubTab == "local" || controller.modsSubTab == "external"
     val visibleModules = remember(selectedGroup, activeModules) {
         if (selectedGroup == "全部") activeModules
         else activeModules.filter { it.group == selectedGroup }
+    }
+    val groupedModules = remember(visibleModules, selectedGroup) {
+        if (selectedGroup != "全部") {
+            listOf(selectedGroup to visibleModules)
+        } else {
+            val map = LinkedHashMap<String, MutableList<OfficialModulesCatalog.OfficialModule>>()
+            for (m in visibleModules) {
+                map.getOrPut(m.group) { mutableListOf() }.add(m)
+            }
+            map.entries.map { it.key to it.value.toList() }
+        }
     }
     val isTablet = LocalConfiguration.current.screenWidthDp >= 600
 
@@ -86,14 +89,27 @@ internal fun ModsScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = if (isTablet) 24.dp else 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = if (isTablet) 28.dp else 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(if (isTablet) 16.dp else 12.dp))
+            XsPageHeader(
+                title = "模组",
+                subtitle = "已开启 $enabledCount / ${activeModules.size} 项官方功能 · 外部包 ${controller.installedMods.size} 项",
+                trailing = {
+                    IconButton(onClick = { controller.refreshInstalledModsAsync() }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "刷新模组列表",
+                            tint = xs.text2,
+                        )
+                    }
+                },
+            )
         }
 
-        // Progressive onboarding checklist card ("开始前还差几步")
+        // Progressive onboarding checklist card
         item {
             OnboardingChecklistCard(
                 controller = controller,
@@ -101,220 +117,40 @@ internal fun ModsScreen(
             )
         }
 
-        // Pinned Core Plugin Card: 星枢官方插件 Mod
+        // Pinned Core Plugin Card with Desktop Hub dark raised top band (.xs-mcard[data-mine])
         item {
-            OutlinedCard(
-                colors = CardDefaults.outlinedCardColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                ),
-                shape = MaterialTheme.shapes.large,
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(
-                                Icons.Rounded.Shield,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                            Text(
-                                text = "星枢官方插件 Mod（核心框架）",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        val installedVer = selected?.installedRuntimeVersion.orEmpty()
-                        val installedShort = CoreRuntimeSpec.formatShortVersion(
-                            installedVer.ifEmpty { controller.coreSpec.runtimeVersion }
-                        )
-                        val targetShort = CoreRuntimeSpec.formatShortVersion(controller.coreSpec.runtimeVersion)
-                        AssistChip(
-                            onClick = { controller.inspectSelectedAsync() },
-                            colors = if (coreState == "upgrade") {
-                                AssistChipDefaults.assistChipColors(
-                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                    labelColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                                )
-                            } else {
-                                AssistChipDefaults.assistChipColors()
-                            },
-                            label = {
-                                Text(
-                                    text = when (coreState) {
-                                        "installed" -> if (installedShort.isNotEmpty()) "已安装 $installedShort" else "已安装"
-                                        "upgrade" -> "有新版 $targetShort"
-                                        "speed_micro" -> "独立极速引擎"
-                                        "conflict" -> "冲突"
-                                        "vanilla" -> "纯净原版"
-                                        else -> "未检测"
-                                    },
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            },
-                        )
-                    }
-
-                    val channelLabel = selected?.label ?: controller.selectedPackageName
-                    val installedVerText = selected?.installedRuntimeVersion.orEmpty()
-                    Text(
-                        text = when (coreState) {
-                            "installed" -> {
-                                val shownVer = installedVerText.ifEmpty { controller.coreSpec.runtimeVersion }
-                                "目标：$channelLabel · 当前版本：$shownVer（已是最新 · 游戏 ${controller.coreSpec.gameVersion}）"
-                            }
-                            "upgrade" -> {
-                                val fromVer = installedVerText.ifEmpty { "旧版星枢" }
-                                "目标：$channelLabel · 当前已安装：$fromVer -> 最新版：${controller.coreSpec.runtimeVersion}"
-                            }
-                            "speed_micro" -> "目标：$channelLabel · 当前已启用首页独立极速引擎（免星枢框架）；点击下方按钮可切换完整星枢框架或还原纯净原版"
-                            else -> "目标：$channelLabel · 最新核心：${controller.coreSpec.runtimeVersion}（游戏 ${controller.coreSpec.gameVersion}）"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (coreState == "upgrade") MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (coreState == "upgrade") {
-                        Surface(
-                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.90f),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(
-                                    Icons.Rounded.SystemUpdateAlt,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.tertiary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = "检测到新版核心框架可更新：${installedVerText.ifEmpty { "旧版星枢" }} -> ${controller.coreSpec.runtimeVersion}",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                )
-                            }
-                        }
-                    }
-                    Text(
-                        text = "使用下方 ${activeModules.size} 项官方功能或局内开房时按需安装，可随时无损还原原版",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-
-                    if (controller.runtimeProgress.active) {
-                        val prog = controller.runtimeProgress
-                        val frac = if (prog.total > 0L) (prog.received.toFloat() / prog.total.toFloat()).coerceIn(0f, 1f) else 0f
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = "${prog.stage} (${PayloadDownloadManager.formatBytes(prog.received)} / ${PayloadDownloadManager.formatBytes(prog.total)})",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            if (prog.total > 0L) {
-                                LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
-                            } else {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Button(
-                            onClick = { controller.installOrRestoreCorePlugin(restore = false) },
-                            enabled = !controller.busy && !controller.batchModsBusy,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp),
-                        ) {
-                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(17.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = when (coreState) {
-                                    "installed" -> "重新校验安装"
-                                    "upgrade" -> "立即更新至 ${CoreRuntimeSpec.formatShortVersion(controller.coreSpec.runtimeVersion)}"
-                                    else -> "安装官方插件 Mod"
-                                },
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { controller.installOrRestoreCorePlugin(restore = true) },
-                            enabled = !controller.busy && !controller.batchModsBusy,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.height(42.dp),
-                        ) {
-                            Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(17.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("还原原版", maxLines = 1, softWrap = false)
-                        }
-                    }
-
-                    FilledTonalButton(
-                        onClick = { controller.requestPickManualCoreBundle() },
-                        enabled = !controller.busy && !controller.batchModsBusy,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(38.dp),
-                    ) {
-                        Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("手动替换插件文件（选择本地 __data）", maxLines = 1, softWrap = false)
-                    }
-
-                    if (controller.selectedPackageName.contains("huawei", ignoreCase = true)) {
-                        Text(
-                            text = "鸿蒙兼容目录：${GamePackageCatalog.harmonyCompatFilesHint(controller.selectedPackageName)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
+            CoreFrameworkCard(
+                controller = controller,
+                selected = selected,
+                coreState = coreState,
+                moduleCount = activeModules.size,
+            )
         }
 
-        // Compact First-Screen Local Mod Import Bar
+        // Compact Tinted Local Mod Import Ribbon (Desktop .xs-presets strip tint)
         item {
             Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.88f),
-                shape = MaterialTheme.shapes.large,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.24f)),
+                color = xs.tile,
+                contentColor = xs.tileFg,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, xs.line),
+                shadowElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = "本地 Mod 导入 (.zip / .xspkg)",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                color = xs.text,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -326,404 +162,459 @@ internal fun ModsScreen(
                                     }
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.86f),
+                                color = xs.text3,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Button(
+                        XsButton(
+                            text = "导入",
                             onClick = { controller.requestImportLocalArchive() },
                             enabled = !controller.modTaskBusy && !controller.busy,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            modifier = Modifier.height(36.dp),
-                        ) {
-                            Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("导入", maxLines = 1, softWrap = false)
-                        }
-                        FilledTonalButton(
+                            style = XsButtonStyle.Primary,
+                            leadingIcon = Icons.Rounded.FileUpload,
+                            compact = true,
+                        )
+                        XsButton(
+                            text = "工坊",
                             onClick = onOpenWorkshop,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier.height(36.dp),
-                        ) {
-                            Icon(Icons.Rounded.Explore, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("工坊", maxLines = 1, softWrap = false)
-                        }
+                            style = XsButtonStyle.Outline,
+                            leadingIcon = Icons.Rounded.Explore,
+                            compact = true,
+                        )
                     }
 
                     if (controller.modTaskBusy && controller.modProgress.stage.isNotBlank()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Text(
                                 text = controller.modProgress.stage,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = xs.text,
                             )
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            XsStepProgressBar(progress = null, onDark = false)
                         }
                     }
                 }
             }
         }
 
-        // High-Contrast Sub-Tab Switcher: Official Modules vs Local & External Mods
+        // Desktop Hub .xs-seg Sub-Tab Switcher
         item {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    val officialSelected = controller.modsSubTab != "local"
-                    Surface(
-                        onClick = { controller.modsSubTab = "official" },
-                        color = if (officialSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(
-                            text = "官方模块 (${activeModules.size})",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (officialSelected) FontWeight.Bold else FontWeight.Medium,
-                            ),
-                            color = if (officialSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        )
-                    }
-                    val localSelected = controller.modsSubTab == "local"
-                    Surface(
-                        onClick = { controller.modsSubTab = "local" },
-                        color = if (localSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(
-                            text = "本地与外部 Mod (${controller.installedMods.size})",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (localSelected) FontWeight.Bold else FontWeight.Medium,
-                            ),
-                            color = if (localSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        )
-                    }
-                }
-            }
+            XsSegmentedControl(
+                items = listOf(
+                    "官方模块 (${activeModules.size})",
+                    "本地与外部 (${controller.installedMods.size})",
+                ),
+                selectedIndex = if (isLocalTab) 1 else 0,
+                onSelect = { idx ->
+                    controller.modsSubTab = if (idx == 0) "official" else "local"
+                },
+            )
         }
 
-        if (controller.modsSubTab != "local") {
-            // Compact Batch One-Click Card: 19 Official Modules
+        if (!isLocalTab) {
+            // Official Modules Batch Controls & Filter Strip
             item {
-            OutlinedCard(
-                colors = CardDefaults.outlinedCardColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                ),
-                shape = MaterialTheme.shapes.large,
-            ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "星枢官方功能模组（${activeModules.size} 项）",
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "已开启 $enabledCount / ${activeModules.size} 项 · 一键装卸或下方逐项开关",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        IconButtonBtn(onClick = { controller.refreshInstalledModsAsync() })
-                    }
-
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        FilledTonalButton(
+                        XsButton(
+                            text = "一键装全 (${activeModules.size} 项)",
                             onClick = { controller.installAllOfficialModules(includeCore = true) },
                             enabled = !controller.busy && !controller.batchModsBusy,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(38.dp),
-                        ) {
-                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("一键装全 (${activeModules.size} 项)", maxLines = 1, softWrap = false)
-                        }
-                        OutlinedButton(
-                            onClick = { controller.uninstallAllOfficialModules() },
-                            enabled = !controller.busy && !controller.batchModsBusy && hasAnyOfficial,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            modifier = Modifier.height(38.dp),
-                        ) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("全部卸载", maxLines = 1, softWrap = false)
-                        }
-                    }
-
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        items(availableGroups) { grp ->
-                            FilterChip(
-                                selected = selectedGroup == grp,
-                                onClick = { selectedGroup = grp },
-                                label = { Text(grp, maxLines = 1, softWrap = false) },
-                            )
-                        }
-                    }
-
-                    if (controller.legacyModuleIds.isNotEmpty()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = "检测到 ${controller.legacyModuleIds.size} 个旧版残留功能模块（${controller.legacyModuleIds.joinToString("、")}），可直接清理以免占数或冲突。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(
-                                    onClick = { controller.cleanLegacyOfficialModules() },
-                                    enabled = !controller.busy && !controller.batchModsBusy,
-                                ) {
-                                    Text("清理残留")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Individual Official Modules Switches (2-column grid on tablets)
-        if (isTablet) {
-            val pairedModules = visibleModules.chunked(2)
-            items(pairedModules, key = { pair -> pair.joinToString("_") { it.id } }) { pair ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    pair.forEach { mod ->
-                        OfficialModuleCard(
-                            mod = mod,
-                            checked = (controller.officialModuleStates[mod.id] ?: "not_installed") == "enabled",
-                            controller = controller,
+                            style = XsButtonStyle.Primary,
+                            leadingIcon = Icons.Rounded.CheckCircle,
+                            compact = true,
                             modifier = Modifier.weight(1f),
                         )
+                        XsButton(
+                            text = "全部卸载",
+                            onClick = { controller.uninstallAllOfficialModules() },
+                            enabled = !controller.busy && !controller.batchModsBusy && hasAnyOfficial,
+                            style = XsButtonStyle.Outline,
+                            leadingIcon = Icons.Rounded.DeleteOutline,
+                            compact = true,
+                        )
                     }
-                    if (pair.size < 2) {
-                        Spacer(modifier = Modifier.weight(1f))
+
+                    XsFilterStrip(
+                        items = availableGroups.map { it to it },
+                        selectedKey = selectedGroup,
+                        onSelect = { selectedGroup = it },
+                    )
+
+                    if (controller.legacyModuleIds.isNotEmpty()) {
+                        XsNoteBanner(
+                            title = "发现 ${controller.legacyModuleIds.size} 个旧版残留模块",
+                            message = "${controller.legacyModuleIds.joinToString("、")}，可直接清理以免占数或冲突。",
+                            tone = XsNoteTone.Attention,
+                            actionLabel = "清理残留",
+                            actionEnabled = !controller.busy && !controller.batchModsBusy,
+                            onAction = { controller.cleanLegacyOfficialModules() },
+                        )
                     }
                 }
             }
-        } else {
-            items(visibleModules, key = { it.id }) { mod ->
-                OfficialModuleCard(
-                    mod = mod,
-                    checked = (controller.officialModuleStates[mod.id] ?: "not_installed") == "enabled",
-                    controller = controller,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-        } else {
-        // Community & Local Installed Packs Header
-        item {
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "本地导入与社区 Mod 包",
-                        style = MaterialTheme.typography.titleMedium,
+
+            // Editorial Hairline Groups matching Desktop Hub mods.css (1.5dp ink rule + 1dp hairline rows)
+            groupedModules.forEach { (groupName, groupMods) ->
+                val groupOn = groupMods.count { controller.officialModuleStates[it.id] == "enabled" }
+                item(key = "grp_hdr_$groupName") {
+                    XsSectionHeader(
+                        title = groupName,
+                        rightText = "$groupOn / ${groupMods.size}",
+                        modifier = Modifier.padding(top = 4.dp),
                     )
-                    Text(
-                        text = buildString {
-                            append("当前 modimg 贴图 ${controller.totalModPngCount} 张")
-                            if (controller.totalModBundleCount > 0) {
-                                append(" · 已替换资源包 ${controller.totalModBundleCount} 个")
+                }
+
+                if (isTablet) {
+                    val pairs = groupMods.chunked(2)
+                    items(pairs, key = { pair -> "row_${groupName}_${pair.joinToString("_") { it.id }}" }) { pair ->
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                pair.forEach { mod ->
+                                    OfficialModuleHairlineRow(
+                                        mod = mod,
+                                        checked = (controller.officialModuleStates[mod.id] ?: "not_installed") == "enabled",
+                                        controller = controller,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                if (pair.size < 2) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
                             }
-                            append(" · 已安装外部包 ${controller.installedMods.size} 项")
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                FilledTonalButton(
-                    onClick = { controller.requestImportLocalArchive() },
-                    enabled = !controller.modTaskBusy && !controller.busy,
-                ) {
-                    Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("导入本地包")
-                }
-            }
-        }
-
-        if (controller.installedMods.isEmpty()) {
-            item {
-                OutlinedCard(
-                    colors = CardDefaults.outlinedCardColors(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                    ),
-                ) {
-                    Text(
-                        text = "暂无已安装的社区模组或本地导入 Mod；可从「工坊」下载或点击上方「导入本地包」选择 .zip（支持星枢外部插件 .dll、modimg 立绘包与安卓 AssetBundles 模型/动画整合包）或 .xspkg 文件。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp),
-                    )
-                }
-            }
-        } else if (isTablet) {
-            val pairedInstalled = controller.installedMods.chunked(2)
-            items(pairedInstalled, key = { pair -> pair.joinToString("_") { it.id } }) { pair ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    pair.forEach { entry ->
-                        InstalledModCard(entry = entry, controller = controller, modifier = Modifier.weight(1f))
+                            HorizontalDivider(thickness = 1.dp, color = xs.line)
+                        }
                     }
-                    if (pair.size < 2) {
-                        Spacer(modifier = Modifier.weight(1f))
+                } else {
+                    items(groupMods, key = { "mod_${it.id}" }) { mod ->
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            OfficialModuleHairlineRow(
+                                mod = mod,
+                                checked = (controller.officialModuleStates[mod.id] ?: "not_installed") == "enabled",
+                                controller = controller,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            HorizontalDivider(thickness = 1.dp, color = xs.line)
+                        }
                     }
                 }
             }
         } else {
-            items(controller.installedMods, key = { it.id }) { entry ->
-                InstalledModCard(entry = entry, controller = controller, modifier = Modifier.fillMaxWidth())
+            // Local & External Installed Mods Sub-Tab
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    XsSectionHeader(
+                        title = "本地导入与社区 Mod 包",
+                        rightText = "${controller.installedMods.size} 项",
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = buildString {
+                                append("贴图 ${controller.totalModPngCount} 张")
+                                if (controller.totalModBundleCount > 0) {
+                                    append(" · 资源包 ${controller.totalModBundleCount} 个")
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = xs.text3,
+                        )
+                        XsButton(
+                            text = "导入本地包",
+                            onClick = { controller.requestImportLocalArchive() },
+                            enabled = !controller.modTaskBusy && !controller.busy,
+                            style = XsButtonStyle.Outline,
+                            leadingIcon = Icons.Rounded.FileUpload,
+                            compact = true,
+                        )
+                    }
+                }
+            }
+
+            if (controller.installedMods.isEmpty()) {
+                item {
+                    XsCard(containerColor = xs.surface) {
+                        Text(
+                            text = "暂无已安装的社区模组或本地导入 Mod；可从「工坊」下载或点击上方「导入本地包」选择 .zip（支持星枢外部插件 .dll、modimg 立绘包与安卓 AssetBundles 模型/动画整合包）或 .xspkg 文件。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = xs.text3,
+                        )
+                    }
+                }
+            } else if (isTablet) {
+                val pairedInstalled = controller.installedMods.chunked(2)
+                items(pairedInstalled, key = { pair -> "inst_${pair.joinToString("_") { it.id }}" }) { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        pair.forEach { entry ->
+                            InstalledModCard(entry = entry, controller = controller, modifier = Modifier.weight(1f))
+                        }
+                        if (pair.size < 2) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            } else {
+                items(controller.installedMods, key = { "inst_${it.id}" }) { entry ->
+                    InstalledModCard(entry = entry, controller = controller, modifier = Modifier.fillMaxWidth())
+                }
             }
         }
-        }
 
-        item { Spacer(modifier = Modifier.height(14.dp)) }
+        item { Spacer(modifier = Modifier.height(16.dp)) }
     }
 }
 
 @Composable
-private fun OfficialModuleCard(
+private fun CoreFrameworkCard(
+    controller: AppController,
+    selected: ChannelEntry?,
+    coreState: String,
+    moduleCount: Int,
+) {
+    val xs = XsPalette
+    val installedVer = selected?.installedRuntimeVersion.orEmpty()
+    val installedShort = CoreRuntimeSpec.formatShortVersion(
+        installedVer.ifEmpty { controller.coreSpec.runtimeVersion }
+    )
+    val targetShort = CoreRuntimeSpec.formatShortVersion(controller.coreSpec.runtimeVersion)
+    val channelLabel = selected?.label ?: controller.selectedPackageName
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = xs.surface,
+        contentColor = xs.text,
+        border = BorderStroke(1.dp, xs.line),
+        shadowElevation = 0.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Signature dark raised top band (--xs-raised) mirroring Desktop Hub owned mod card
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(xs.raised)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    XsBrandMark(
+                        size = 36.dp,
+                        tint = xs.yellow,
+                        cutoutBg = xs.raised,
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "星枢官方插件 Mod（核心框架）",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Black,
+                            ),
+                            color = xs.onRaised,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = when (coreState) {
+                                "installed" -> "$channelLabel · ${installedVer.ifEmpty { controller.coreSpec.runtimeVersion }}（游戏 ${controller.coreSpec.gameVersion}）"
+                                "upgrade" -> "$channelLabel · ${installedVer.ifEmpty { "旧版" }} → ${controller.coreSpec.runtimeVersion}"
+                                "speed_micro" -> "$channelLabel · 当前已启用首页独立极速引擎"
+                                else -> "$channelLabel · 目标 ${controller.coreSpec.runtimeVersion}（游戏 ${controller.coreSpec.gameVersion}）"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = xs.onRaised2,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Surface(
+                        onClick = { controller.inspectSelectedAsync() },
+                        shape = RoundedCornerShape(6.dp),
+                        color = when (coreState) {
+                            "upgrade", "conflict" -> xs.yellow
+                            "installed" -> Color.White.copy(alpha = 0.14f)
+                            else -> Color.White.copy(alpha = 0.10f)
+                        },
+                    ) {
+                        Text(
+                            text = when (coreState) {
+                                "installed" -> if (installedShort.isNotEmpty()) "已安装 $installedShort" else "已安装"
+                                "upgrade" -> "有新版 $targetShort"
+                                "speed_micro" -> "独立极速"
+                                "conflict" -> "存在冲突"
+                                "vanilla" -> "纯净原版"
+                                else -> "检测状态"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (coreState == "upgrade" || coreState == "conflict") xs.onYellow else xs.onRaised,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (coreState == "upgrade") {
+                    XsNoteBanner(
+                        title = "检测到新版核心框架可更新",
+                        message = "${installedVer.ifEmpty { "旧版星枢" }} → ${controller.coreSpec.runtimeVersion}",
+                        tone = XsNoteTone.Attention,
+                    )
+                }
+
+                Text(
+                    text = "使用下方 $moduleCount 项官方功能或局内开房时按需安装，可随时无损还原原版。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = xs.text3,
+                )
+
+                if (controller.runtimeProgress.active) {
+                    val prog = controller.runtimeProgress
+                    val frac = if (prog.total > 0L) (prog.received.toFloat() / prog.total.toFloat()).coerceIn(0f, 1f) else null
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(
+                            text = "${prog.stage} (${PayloadDownloadManager.formatBytes(prog.received)} / ${PayloadDownloadManager.formatBytes(prog.total)})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = xs.text,
+                        )
+                        XsStepProgressBar(progress = frac, onDark = false)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    XsButton(
+                        text = when (coreState) {
+                            "installed" -> "重新校验安装"
+                            "upgrade" -> "更新至 $targetShort"
+                            else -> "安装官方插件 Mod"
+                        },
+                        onClick = { controller.installOrRestoreCorePlugin(restore = false) },
+                        enabled = !controller.busy && !controller.batchModsBusy,
+                        style = if (coreState == "upgrade") XsButtonStyle.Launch else XsButtonStyle.Primary,
+                        leadingIcon = if (coreState == "upgrade") Icons.Rounded.SystemUpdateAlt else Icons.Rounded.Download,
+                        compact = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    XsButton(
+                        text = "还原原版",
+                        onClick = { controller.installOrRestoreCorePlugin(restore = true) },
+                        enabled = !controller.busy && !controller.batchModsBusy,
+                        style = XsButtonStyle.Outline,
+                        leadingIcon = Icons.Rounded.Restore,
+                        compact = true,
+                    )
+                }
+
+                XsButton(
+                    text = "手动替换插件文件（选择本地 __data）",
+                    onClick = { controller.requestPickManualCoreBundle() },
+                    enabled = !controller.busy && !controller.batchModsBusy,
+                    style = XsButtonStyle.Quiet,
+                    leadingIcon = Icons.Rounded.FileUpload,
+                    compact = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                if (controller.selectedPackageName.contains("huawei", ignoreCase = true)) {
+                    Text(
+                        text = "鸿蒙兼容目录：${GamePackageCatalog.harmonyCompatFilesHint(controller.selectedPackageName)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = xs.text3,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OfficialModuleHairlineRow(
     mod: OfficialModulesCatalog.OfficialModule,
     checked: Boolean,
     controller: AppController,
     modifier: Modifier = Modifier,
 ) {
-    OutlinedCard(
-        modifier = modifier,
-        colors = CardDefaults.outlinedCardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
-        ),
-        shape = RoundedCornerShape(16.dp),
+    val xs = XsPalette
+    val isNativeAntiCensor = mod.id == OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID
+    val switchEnabled = !controller.busy && !controller.batchModsBusy && (!isNativeAntiCensor || !controller.nativeAntiCensorBusy)
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        val isNativeAntiCensor = mod.id == OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        XsTileIcon(
+            icon = if (isNativeAntiCensor) Icons.Rounded.Image else Icons.Rounded.Extension,
+            size = 38.dp,
+            active = checked,
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Surface(
-                color = if (checked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.size(40.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Icon(
-                        if (isNativeAntiCensor) Icons.Rounded.Image else Icons.Rounded.Extension,
-                        contentDescription = null,
-                        tint = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = mod.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Surface(
-                        color = if (isNativeAntiCensor) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerLow
-                        },
-                        shape = RoundedCornerShape(999.dp),
-                    ) {
-                        Text(
-                            text = if (isNativeAntiCensor) "免框架" else mod.group,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (isNativeAntiCensor) {
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
-                }
                 Text(
-                    text = mod.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    text = mod.name,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = xs.text,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (isNativeAntiCensor) {
+                    XsTag("免框架", tone = XsTagTone.Attention)
+                }
             }
-            Switch(
-                checked = checked,
-                enabled = !controller.busy && !controller.batchModsBusy && (!isNativeAntiCensor || !controller.nativeAntiCensorBusy),
-                onCheckedChange = { enable -> controller.toggleOfficialModule(mod.id, enable) },
+            Text(
+                text = mod.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = xs.text3,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
+        XsSwitch(
+            checked = checked,
+            enabled = switchEnabled,
+            onCheckedChange = { enable -> controller.toggleOfficialModule(mod.id, enable) },
+        )
     }
 }
 
@@ -733,6 +624,7 @@ private fun InstalledModCard(
     controller: AppController,
     modifier: Modifier = Modifier,
 ) {
+    val xs = XsPalette
     val workshopMod = remember(entry.id, controller.workshopMods.size) {
         controller.workshopMods.firstOrNull { it.id == entry.id }
     }
@@ -747,87 +639,80 @@ private fun InstalledModCard(
                 entry.isXspkgModule() || workshopMod.isXspkgModule(),
             )
     }
-    OutlinedCard(
+    val kindLabel = when {
+        entry.isXspkgModule() -> "优化模块 (.xspkg)"
+        entry.isPluginMod() -> "星枢外部插件 (${maxOf(1, entry.pluginCount)} 个插件)"
+        entry.isBundleMod() && entry.modImgCount > 0 ->
+            "全量整合包 (${entry.modImgCount} 立绘 · ${entry.bundleCount} 资源包)"
+        entry.isBundleMod() -> "模型/动画包 (${entry.bundleCount} 资源包)"
+        else -> "贴图包 (modimg)"
+    }
+
+    XsCard(
         modifier = modifier,
-        colors = CardDefaults.outlinedCardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
-        ),
+        cornerRadius = 16.dp,
+        contentPadding = PaddingValues(14.dp),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            XsTileIcon(
+                icon = if (entry.isPluginMod()) Icons.Rounded.Extension else Icons.Rounded.Inventory2,
+                size = 38.dp,
+                active = true,
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
                         text = entry.name.ifEmpty { entry.id },
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = xs.text,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (hasUpdate && workshopMod != null) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(999.dp),
-                        ) {
-                            Text(
-                                text = "可更新 v${workshopMod.version}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                            )
-                        }
+                    if (entry.isPluginMod()) {
+                        XsTag("含代码", tone = XsTagTone.Attention)
                     }
-                }
-                val kindLabel = when {
-                    entry.isXspkgModule() -> "优化模块 (.xspkg)"
-                    entry.isPluginMod() ->
-                        "星枢外部插件 (${maxOf(1, entry.pluginCount)} 个插件)"
-                    entry.isBundleMod() && entry.modImgCount > 0 ->
-                        "全量整合包 (${entry.modImgCount} 立绘 · ${entry.bundleCount} 资源包)"
-                    entry.isBundleMod() ->
-                        "模型/动画包 (${entry.bundleCount} 资源包)"
-                    else -> "贴图包 (modimg)"
+                    if (hasUpdate && workshopMod != null) {
+                        XsTag("可更新 v${workshopMod.version}", tone = XsTagTone.Attention)
+                    }
                 }
                 Text(
                     text = "$kindLabel · v${entry.version} · 文件 ${entry.presentCount}/${maxOf(1, entry.declaredCount)}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = xs.text3,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        ) {
             if (hasUpdate && workshopMod != null) {
-                Button(
+                XsButton(
+                    text = "更新",
                     onClick = { controller.downloadAndInstallWorkshopMod(workshopMod) },
                     enabled = !controller.modTaskBusy && !controller.busy,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Icon(Icons.Rounded.SystemUpdateAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("更新")
-                }
+                    style = XsButtonStyle.Primary,
+                    leadingIcon = Icons.Rounded.SystemUpdateAlt,
+                    compact = true,
+                )
             }
-            OutlinedButton(
+            XsButton(
+                text = "卸载",
                 onClick = { controller.removeInstalledMod(entry) },
                 enabled = !controller.modTaskBusy && !controller.busy,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-            ) {
-                Text("卸载")
-            }
+                style = XsButtonStyle.Outline,
+                compact = true,
+            )
         }
-    }
-}
-
-@Composable
-private fun IconButtonBtn(onClick: () -> Unit) {
-    androidx.compose.material3.IconButton(onClick = onClick) {
-        Icon(Icons.Rounded.Refresh, contentDescription = "刷新列表")
     }
 }

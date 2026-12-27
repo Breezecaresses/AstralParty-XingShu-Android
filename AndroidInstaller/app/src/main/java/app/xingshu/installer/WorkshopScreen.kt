@@ -24,9 +24,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
@@ -37,40 +35,25 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Mood
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -92,6 +75,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -99,6 +83,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -107,6 +92,7 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun WorkshopScreen(controller: AppController) {
+    val xs = XsPalette
     val context = LocalContext.current
     val cacheDir = remember(context) { PayloadDownloadManager.cacheDir(context) }
     var searchQuery by remember { mutableStateOf("") }
@@ -152,35 +138,77 @@ internal fun WorkshopScreen(controller: AppController) {
         }
     }
 
+    val filters = remember(allMods.size, updatableCount, installableCount, communityCount, xspkgCount) {
+        buildList {
+            add("all" to "全部 (${allMods.size})")
+            if (updatableCount > 0) {
+                add("updatable" to "可更新 ($updatableCount)")
+            }
+            add("android" to "手机可装 ($installableCount)")
+            add("community" to "社区模组 ($communityCount)")
+            add("xspkg" to "官方优化 ($xspkgCount)")
+            add("card" to "卡牌替换")
+            add("character" to "角色皮肤")
+            add("audio" to "语音/音效")
+        }
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = if (isTablet) 24.dp else 16.dp),
+            .padding(horizontal = if (isTablet) 28.dp else 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Platform Account Status Bar for Emote Reactions
         item {
-            Spacer(modifier = Modifier.height(4.dp))
-            OutlinedCard(
-                colors = CardDefaults.outlinedCardColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
-                ),
-                shape = RoundedCornerShape(16.dp),
+            Spacer(modifier = Modifier.height(if (isTablet) 16.dp else 12.dp))
+            XsPageHeader(
+                title = "模组工坊",
+                subtitle = buildString {
+                    append("共 ${allMods.size} 项（手机可直装 $installableCount 项）")
+                    if (controller.workshopLastSyncTime.isNotEmpty()) {
+                        append(" · 同步于 ${controller.workshopLastSyncTime}")
+                    }
+                },
+                trailing = {
+                    IconButton(
+                        onClick = { controller.refreshWorkshopAsync(userInitiated = true) },
+                        enabled = !controller.workshopLoading,
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新工坊", tint = xs.text2)
+                    }
+                },
+            )
+        }
+
+        // Platform Account Status Bar (Desktop Hub square avatar + concise meta)
+        item {
+            val pUser = controller.platformUser
+            XsCard(
+                cornerRadius = 16.dp,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AccountCircle,
-                        contentDescription = null,
-                        tint = if (controller.platformUser != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(28.dp),
-                    )
-                    val pUser = controller.platformUser
+                    val avatarInitial = (pUser?.displayName?.ifEmpty { pUser.username } ?: "星").take(1)
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (pUser != null) xs.yellow else xs.tile),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = avatarInitial,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Black,
+                            ),
+                            color = if (pUser != null) xs.onYellow else xs.tileFg,
+                        )
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (pUser != null) {
@@ -188,123 +216,64 @@ internal fun WorkshopScreen(controller: AppController) {
                             } else {
                                 "星枢平台账号 · 未登录"
                             },
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = xs.text,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = if (pUser != null) "已登录，点击工坊卡片底部「加表情」可添加多个角色表情并跨端同步" else "免登录即可为模组添加多个角色表情；登录后可跨设备同步",
+                            text = if (pUser != null) "已登录 · 表情表态跨端同步" else "免登录即可加表情 · 登录后跨设备同步",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = xs.text3,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                     if (pUser != null) {
-                        TextButton(onClick = { controller.platformLogout() }) {
-                            Icon(Icons.Rounded.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("退出")
-                        }
+                        XsButton(
+                            text = "退出",
+                            onClick = { controller.platformLogout() },
+                            style = XsButtonStyle.Quiet,
+                            leadingIcon = Icons.Rounded.Logout,
+                            compact = true,
+                        )
                     } else {
-                        FilledTonalButton(
+                        XsButton(
+                            text = "登录",
                             onClick = {
                                 controller.pendingReactionAfterLogin = null
                                 controller.platformAuthError = ""
                                 controller.showPlatformLoginDialog = true
                             },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        ) {
-                            Icon(Icons.Rounded.Login, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("登录 / 注册")
-                        }
+                            style = XsButtonStyle.Outline,
+                            leadingIcon = Icons.Rounded.Login,
+                            compact = true,
+                        )
                     }
                 }
             }
         }
 
+        // Outlined Search + Borderless Pink-Dot Filter Strip
         item {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                placeholder = { Text("搜索工坊 Mod 名称、作者、平台或说明…") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Rounded.Clear, contentDescription = "清空搜索")
-                        }
-                    }
-                },
-                shape = RoundedCornerShape(16.dp),
-            )
-        }
-
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    LazyRow(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        val filters = buildList {
-                            add("all" to "全部 (${allMods.size})")
-                            if (updatableCount > 0) {
-                                add("updatable" to "可更新 ($updatableCount)")
-                            }
-                            add("android" to "手机可装 ($installableCount)")
-                            add("community" to "社区模组 ($communityCount)")
-                            add("xspkg" to "官方优化 ($xspkgCount)")
-                            add("card" to "卡牌替换")
-                            add("character" to "角色皮肤")
-                            add("audio" to "语音/音效")
-                        }
-                        items(filters, key = { it.first }) { (key, text) ->
-                            FilterChip(
-                                selected = kindFilter == key,
-                                onClick = { controller.workshopKindFilter = key },
-                                label = { Text(text, maxLines = 1, softWrap = false) },
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = { controller.refreshWorkshopAsync(userInitiated = true) },
-                        enabled = !controller.workshopLoading,
-                    ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新工坊")
-                    }
-                }
-
-                if (controller.workshopLoading) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
-
-                Text(
-                    text = buildString {
-                        append("实时工坊 · 共 ${allMods.size} 项（手机可直装 $installableCount 项）")
-                        if (controller.workshopLastSyncTime.isNotEmpty()) {
-                            append(" · 同步于 ${controller.workshopLastSyncTime}")
-                        }
-                        if (controller.workshopLoading) {
-                            append(" · 同步中…")
-                        }
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                XsSearchField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = "搜索工坊 Mod 名称、作者、平台或说明…",
                 )
-
+                XsFilterStrip(
+                    items = filters,
+                    selectedKey = kindFilter,
+                    onSelect = { controller.workshopKindFilter = it },
+                )
+                if (controller.workshopLoading) {
+                    XsStepProgressBar(progress = null, onDark = false)
+                }
                 if (controller.workshopError.isNotEmpty() && allMods.isNotEmpty()) {
-                    Text(
-                        text = "同步提示：${controller.workshopError}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
+                    XsNoteBanner(
+                        message = "同步提示：${controller.workshopError}",
+                        tone = XsNoteTone.Error,
                     )
                 }
             }
@@ -318,31 +287,36 @@ internal fun WorkshopScreen(controller: AppController) {
                         .padding(vertical = 48.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        CircularProgressIndicator()
-                        Text("正在实时同步星枢工坊目录…", style = MaterialTheme.typography.bodySmall)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        CircularProgressIndicator(color = xs.primaryBg)
+                        Text(
+                            text = "正在实时同步星枢工坊目录…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = xs.text3,
+                        )
                     }
                 }
             }
         } else if (controller.workshopError.isNotEmpty() && controller.workshopMods.isEmpty()) {
             item {
-                OutlinedCard {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("工坊加载失败", style = MaterialTheme.typography.titleMedium)
-                        Text(controller.workshopError, style = MaterialTheme.typography.bodySmall)
-                        FilledTonalButton(onClick = { controller.refreshWorkshopAsync(userInitiated = true) }) {
-                            Text("重新加载")
-                        }
-                    }
-                }
+                XsNoteBanner(
+                    title = "工坊加载失败",
+                    message = controller.workshopError,
+                    tone = XsNoteTone.Error,
+                    actionLabel = "重新加载",
+                    onAction = { controller.refreshWorkshopAsync(userInitiated = true) },
+                )
             }
         } else if (filteredMods.isEmpty()) {
             item {
-                OutlinedCard {
+                XsCard {
                     Text(
                         text = "没有找到匹配的工坊模组条目。",
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(18.dp),
+                        color = xs.text3,
                     )
                 }
             }
@@ -351,7 +325,7 @@ internal fun WorkshopScreen(controller: AppController) {
             items(pairedMods, key = { pair -> pair.joinToString("_") { "${it.id}_${it.versionId}" } }) { pair ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
                     pair.forEach { mod ->
@@ -378,10 +352,10 @@ internal fun WorkshopScreen(controller: AppController) {
             }
         }
 
-        item { Spacer(modifier = Modifier.height(14.dp)) }
+        item { Spacer(modifier = Modifier.height(16.dp)) }
     }
 
-    // Detail dialog
+    // Detail Dialog
     val detailMod = controller.workshopDetailMod
     if (detailMod != null) {
         val detailInstalled = controller.findInstalledWorkshopMod(detailMod)
@@ -400,185 +374,230 @@ internal fun WorkshopScreen(controller: AppController) {
             if (selectedOpt != null) detailMod.withSelectedVersion(selectedOpt) else detailMod
         }
         val detailHasUpdate = controller.hasWorkshopModUpdate(detailMod)
-        val switchingVersion = detailIsInstalled && !detailHasUpdate && detailInstalled != null
-            && activeDetailMod.sha256.isNotEmpty()
-            && detailInstalled.sha256.isNotEmpty()
-            && !detailInstalled.sha256.equals(activeDetailMod.sha256, ignoreCase = true)
-        AlertDialog(
+        val switchingVersion = detailIsInstalled && !detailHasUpdate && detailInstalled != null &&
+            activeDetailMod.sha256.isNotEmpty() &&
+            detailInstalled.sha256.isNotEmpty() &&
+            !detailInstalled.sha256.equals(activeDetailMod.sha256, ignoreCase = true)
+
+        XsDialog(
+            title = activeDetailMod.name,
+            maxWidth = 640.dp,
             onDismissRequest = { controller.workshopDetailMod = null },
-            modifier = Modifier.widthIn(max = 680.dp),
-            title = { Text(activeDetailMod.name) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+            footer = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 ) {
-                    Text("作者：${activeDetailMod.author} · 版本：v${activeDetailMod.version} · ${activeDetailMod.downloads} 次下载")
-                    if (detailHasUpdate && detailInstalled != null) {
-                        val oldVer = if (detailInstalled.version.isNotBlank()) "v${detailInstalled.version}" else "旧版"
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(10.dp),
-                        ) {
-                            Text(
-                                text = "检测到新版本：当前已装 $oldVer -> 最新 v${activeDetailMod.version}",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            )
-                        }
-                    }
-                    if (versionOpts.size > 1) {
-                        Text(
-                            text = "选择手机端版本方案",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            versionOpts.forEach { opt ->
-                                val isSel = selectedOpt?.versionId == opt.versionId && selectedOpt?.sha256 == opt.sha256
-                                val isInstThis = detailInstalled != null && detailInstalled.sha256.equals(opt.sha256, ignoreCase = true)
-                                FilterChip(
-                                    selected = isSel,
-                                    onClick = { selectedOpt = opt },
-                                    label = {
-                                        Text(
-                                            buildString {
-                                                append(opt.displayChipLabel())
-                                                if (opt.sizeBytes > 0L) {
-                                                    append(" · ${PayloadDownloadManager.formatBytes(opt.sizeBytes)}")
-                                                }
-                                                if (isInstThis) append("（已装）")
-                                            },
-                                            maxLines = 1,
-                                        )
-                                    },
-                                )
-                            }
-                        }
-                    }
-                    Text(
-                        buildString {
-                            append("适用：")
-                            append(
-                                if (activeDetailMod.androidInstallable) activeDetailMod.platformLabel.ifEmpty { "手机端 (PE)" }
-                                else "仅 PC 端（请在电脑端星枢或网页工坊下载）"
-                            )
-                            if (activeDetailMod.sizeBytes > 0L) {
-                                append(" · 体积：${PayloadDownloadManager.formatBytes(activeDetailMod.sizeBytes)}")
-                            }
-                        }
+                    XsButton(
+                        text = "关闭",
+                        onClick = { controller.workshopDetailMod = null },
+                        style = XsButtonStyle.Quiet,
+                        compact = true,
                     )
-                    if (activeDetailMod.targetInfo.isNotBlank()) {
-                        Text("目标路径：${activeDetailMod.targetInfo}", style = MaterialTheme.typography.bodySmall)
-                    }
-                    if (activeDetailMod.description.isNotBlank()) {
-                        Text(activeDetailMod.description, style = MaterialTheme.typography.bodySmall)
-                    }
-                    if (activeDetailMod.notes.isNotBlank()) {
-                        Text("更新说明：${activeDetailMod.notes}", style = MaterialTheme.typography.bodySmall)
-                    }
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                    Text(
-                        text = "角色表情回应 (${detailMod.reactionTotal})",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    )
-                    EmoteReactionBar(mod = detailMod, controller = controller)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { controller.workshopDetailMod = null }) {
-                    Text("关闭")
-                }
-            },
-            confirmButton = {
-                if (activeDetailMod.androidInstallable) {
-                    Button(
-                        onClick = {
-                            controller.workshopDetailMod = null
-                            controller.pendingWorkshopPromptMod = activeDetailMod
-                        },
-                        enabled = !controller.modTaskBusy && !controller.busy,
-                    ) {
-                        Text(
-                            when {
+                    if (activeDetailMod.androidInstallable) {
+                        XsButton(
+                            text = when {
                                 detailHasUpdate -> "更新"
                                 switchingVersion -> "切换版本"
                                 detailIsInstalled -> "重新安装"
                                 else -> "下载并安装"
-                            }
+                            },
+                            onClick = {
+                                controller.workshopDetailMod = null
+                                controller.pendingWorkshopPromptMod = activeDetailMod
+                            },
+                            enabled = !controller.modTaskBusy && !controller.busy,
+                            style = XsButtonStyle.Primary,
+                            leadingIcon = if (detailHasUpdate) Icons.Rounded.SystemUpdateAlt else Icons.Rounded.Download,
+                            compact = true,
                         )
-                    }
-                } else {
-                    Button(
-                        onClick = {
-                            val url = detailMod.webDetailUrl()
-                            controller.workshopDetailMod = null
-                            controller.openExternalBrowser(url)
-                        },
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("网页查看")
+                    } else {
+                        XsButton(
+                            text = "网页查看",
+                            onClick = {
+                                val url = detailMod.webDetailUrl()
+                                controller.workshopDetailMod = null
+                                controller.openExternalBrowser(url)
+                            },
+                            style = XsButtonStyle.Primary,
+                            leadingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
+                            compact = true,
+                        )
                     }
                 }
             },
-        )
+        ) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "作者：${activeDetailMod.author} · v${activeDetailMod.version} · ${activeDetailMod.downloads} 次下载",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = xs.text3,
+                )
+                if (detailHasUpdate && detailInstalled != null) {
+                    val oldVer = if (detailInstalled.version.isNotBlank()) "v${detailInstalled.version}" else "旧版"
+                    XsNoteBanner(
+                        message = "检测到新版本：当前已装 $oldVer → 最新 v${activeDetailMod.version}",
+                        tone = XsNoteTone.Attention,
+                    )
+                }
+                if (versionOpts.size > 1) {
+                    Text(
+                        text = "选择手机端版本方案",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = xs.text,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        versionOpts.forEach { opt ->
+                            val isSel = selectedOpt?.versionId == opt.versionId && selectedOpt?.sha256 == opt.sha256
+                            val isInstThis = detailInstalled != null && detailInstalled.sha256.equals(opt.sha256, ignoreCase = true)
+                            Surface(
+                                onClick = { selectedOpt = opt },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isSel) xs.tile else xs.surface,
+                                border = BorderStroke(
+                                    width = if (isSel) 1.5.dp else 1.dp,
+                                    color = if (isSel) xs.pinkText else xs.line,
+                                ),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    if (isSel) XsDot(size = 6.dp, color = xs.pink)
+                                    Text(
+                                        text = buildString {
+                                            append(opt.displayChipLabel())
+                                            if (opt.sizeBytes > 0L) append(" · ${PayloadDownloadManager.formatBytes(opt.sizeBytes)}")
+                                            if (isInstThis) append("（已装）")
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = xs.text,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = buildString {
+                        append("适用：")
+                        append(
+                            if (activeDetailMod.androidInstallable) activeDetailMod.platformLabel.ifEmpty { "手机端 (PE)" }
+                            else "仅 PC 端（请在电脑端星枢或网页工坊下载）"
+                        )
+                        if (activeDetailMod.sizeBytes > 0L) {
+                            append(" · 体积：${PayloadDownloadManager.formatBytes(activeDetailMod.sizeBytes)}")
+                        }
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = xs.text2,
+                )
+                if (activeDetailMod.targetInfo.isNotBlank()) {
+                    Text(
+                        text = "目标路径：${activeDetailMod.targetInfo}",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = xs.text3,
+                    )
+                }
+                if (activeDetailMod.description.isNotBlank()) {
+                    Text(
+                        text = activeDetailMod.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = xs.text2,
+                    )
+                }
+                if (activeDetailMod.notes.isNotBlank()) {
+                    Text(
+                        text = "更新说明：${activeDetailMod.notes}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = xs.text3,
+                    )
+                }
+                HorizontalDivider(thickness = 1.dp, color = xs.line)
+                Text(
+                    text = "角色表情回应 (${detailMod.reactionTotal})",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = xs.text,
+                )
+                EmoteReactionBar(mod = detailMod, controller = controller)
+            }
+        }
     }
 
-    // Install / Update confirmation dialog
+    // Install / Update Confirmation Dialog
     val promptMod = controller.pendingWorkshopPromptMod
     if (promptMod != null) {
         val promptInstalled = controller.findInstalledWorkshopMod(promptMod)
         val promptHasUpdate = controller.hasWorkshopModUpdate(promptMod)
-        AlertDialog(
+        XsDialog(
+            title = if (promptHasUpdate) "确认更新「${promptMod.name}」" else "确认安装「${promptMod.name}」",
             onDismissRequest = { controller.pendingWorkshopPromptMod = null },
-            title = {
-                Text(if (promptHasUpdate) "确认更新「${promptMod.name}」" else "确认安装「${promptMod.name}」")
-            },
-            text = {
-                Text(
-                    when {
-                        promptMod.isPluginMod() -> {
-                            val verHint = if (promptHasUpdate && promptInstalled != null) {
-                                val oldVer = if (promptInstalled.version.isNotBlank()) "v${promptInstalled.version}" else "旧版"
-                                "检测到新版本（$oldVer -> v${promptMod.version}）。"
-                            } else ""
-                            "${verHint}将下载并通过 SHA-256 与安全白名单校验，自动写入目标渠道 xingshu/plugins/ 独立目录（需安装星枢官方插件 Mod 核心框架并重启游戏生效）；安装前请先彻底退出游戏，随时可在「模组」页一键卸载。"
-                        }
-                        promptMod.isBundleMod() -> {
-                            val verHint = if (promptMod.versionTitle.isNotBlank()) "（${promptMod.versionTitle}）" else ""
-                            "将下载并通过 SHA-256 校验$verHint，先自动备份游戏原版资源，再原位写入模型/动画与立绘文件；安装前请先彻底退出游戏，随时可在「模组」页一键卸载并无损还原原版。"
-                        }
-                        promptHasUpdate && promptInstalled != null -> {
-                            val oldVer = if (promptInstalled.version.isNotBlank()) "v${promptInstalled.version}" else "旧版"
-                            "检测到工坊新版本（$oldVer -> v${promptMod.version}）。将下载并通过 SHA-256 校验后覆盖更新目标渠道 modimg/ 目录；可随时在「模组」页一键卸载。"
-                        }
-                        promptMod.isXspkgModule() ->
-                            "将下载并校验 SHA-256 后写入目标渠道 xingshu/plugins/ 目录（需在「模组」页安装星枢官方插件 Mod 后生效）。"
-                        else ->
-                            "将下载并解压资源写入目标渠道游戏目录；可随时在「模组」页一键卸载。"
-                    }
-                )
-            },
-            dismissButton = {
-                TextButton(onClick = { controller.pendingWorkshopPromptMod = null }) {
-                    Text("取消")
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        controller.pendingWorkshopPromptMod = null
-                        controller.downloadAndInstallWorkshopMod(promptMod)
-                    },
+            footer = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 ) {
-                    Text(if (promptHasUpdate) "确认更新" else "确认安装")
+                    XsButton(
+                        text = "取消",
+                        onClick = { controller.pendingWorkshopPromptMod = null },
+                        style = XsButtonStyle.Quiet,
+                        compact = true,
+                    )
+                    XsButton(
+                        text = if (promptHasUpdate) "确认更新" else "确认安装",
+                        onClick = {
+                            controller.pendingWorkshopPromptMod = null
+                            controller.downloadAndInstallWorkshopMod(promptMod)
+                        },
+                        style = XsButtonStyle.Primary,
+                        compact = true,
+                    )
                 }
             },
-        )
+        ) {
+            if (promptMod.isPluginMod()) {
+                XsNoteBanner(
+                    title = "含可执行 C# 代码插件",
+                    message = "该模组包含游戏内托管代码，仅在信任作者与来源时安装；安装前请先彻底退出游戏。",
+                    tone = XsNoteTone.Attention,
+                )
+            }
+            Text(
+                text = when {
+                    promptMod.isPluginMod() -> {
+                        val verHint = if (promptHasUpdate && promptInstalled != null) {
+                            val oldVer = if (promptInstalled.version.isNotBlank()) "v${promptInstalled.version}" else "旧版"
+                            "检测到新版本（$oldVer → v${promptMod.version}）。"
+                        } else ""
+                        "${verHint}将下载并通过 SHA-256 与安全白名单校验，自动写入目标渠道 xingshu/plugins/ 独立目录（需安装星枢官方插件 Mod 核心框架并重启游戏生效）；随时可在「模组」页一键卸载。"
+                    }
+                    promptMod.isBundleMod() -> {
+                        val verHint = if (promptMod.versionTitle.isNotBlank()) "（${promptMod.versionTitle}）" else ""
+                        "将下载并通过 SHA-256 校验$verHint，先自动备份游戏原版资源，再原位写入模型/动画与立绘文件；安装前请先彻底退出游戏，随时可在「模组」页一键卸载并无损还原原版。"
+                    }
+                    promptHasUpdate && promptInstalled != null -> {
+                        val oldVer = if (promptInstalled.version.isNotBlank()) "v${promptInstalled.version}" else "旧版"
+                        "检测到工坊新版本（$oldVer → v${promptMod.version}）。将下载并通过 SHA-256 校验后覆盖更新目标渠道 modimg/ 目录；可随时在「模组」页一键卸载。"
+                    }
+                    promptMod.isXspkgModule() ->
+                        "将下载并校验 SHA-256 后写入目标渠道 xingshu/plugins/ 目录（需在「模组」页安装星枢官方插件 Mod 后生效）。"
+                    else ->
+                        "将下载并解压资源写入目标渠道游戏目录；可随时在「模组」页一键卸载。"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = xs.text2,
+            )
+        }
     }
 
     // Emote Picker Bottom Sheet
@@ -588,6 +607,10 @@ internal fun WorkshopScreen(controller: AppController) {
         ModalBottomSheet(
             onDismissRequest = { controller.emotePickerMod = null },
             sheetState = sheetState,
+            containerColor = xs.surface,
+            contentColor = xs.text,
+            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+            tonalElevation = 0.dp,
         ) {
             EmotePickerSheetContent(
                 mod = pickerMod,
@@ -609,46 +632,54 @@ internal fun WorkshopScreen(controller: AppController) {
     }
 }
 
+/**
+ * Desktop/Web-aligned Reaction Strip (.xsd-emote):
+ * Squared r=10..12dp tiles on --xs-tile, 1.5dp pinkText active border,
+ * strictly preserving the 3-row (~118.dp) scroll cap, right-edge scrollbar thumb,
+ * bottom fade scrim, and pinned "+ 加表情" button.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EmoteReactionBar(
     mod: AndroidWorkshopClient.WorkshopMod,
     controller: AppController,
 ) {
+    val xs = XsPalette
     val viewerEmoteIds = controller.platformUserReactions[mod.id].orEmpty()
     val busy = controller.reactionBusyModId == mod.id
     val items = mod.reactions
 
     val addButton: @Composable () -> Unit = {
         Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+            shape = RoundedCornerShape(10.dp),
+            color = xs.surface,
+            border = BorderStroke(1.2.dp, xs.outline),
+            shadowElevation = 0.dp,
             modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .clickable(enabled = !busy) {
                     controller.emotePickerMod = mod
                 },
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (busy) {
-                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = xs.text)
                 } else {
                     Icon(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = null,
                         modifier = Modifier.size(15.dp),
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = xs.text2,
                     )
                 }
                 Text(
                     text = "加表情",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.primary,
+                    color = xs.text2,
                 )
             }
         }
@@ -657,14 +688,15 @@ private fun EmoteReactionBar(
     val renderPill: @Composable (PlatformAccountClient.ReactionEntry) -> Unit = { entry ->
         val selected = entry.emoteId in viewerEmoteIds
         Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(10.dp),
+            color = xs.tile,
             border = BorderStroke(
-                width = 1.dp,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) xs.pinkText else xs.line,
             ),
+            shadowElevation = 0.dp,
             modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .clickable(enabled = !busy) {
                     controller.toggleModReaction(mod, entry.emoteId, "toggle")
                 },
@@ -686,7 +718,7 @@ private fun EmoteReactionBar(
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     ),
-                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                    color = if (selected) xs.pinkText else xs.text,
                 )
             }
         }
@@ -704,11 +736,9 @@ private fun EmoteReactionBar(
         return
     }
 
-    // Cap reactions list to 3 rows (~118.dp) with vertical scrolling matching Desktop Hub,
-    // and keep "+ 加表情" always reachable directly below.
     val pillsScroll = rememberScrollState()
-    val thumbColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
-    val fadeSurface = MaterialTheme.colorScheme.surface
+    val thumbColor = xs.outline.copy(alpha = 0.65f)
+    val fadeSurface = xs.surface
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -753,7 +783,7 @@ private fun EmoteReactionBar(
                         .height(16.dp)
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, fadeSurface.copy(alpha = 0.88f)),
+                                colors = listOf(Color.Transparent, fadeSurface.copy(alpha = 0.90f)),
                             ),
                         ),
                 )
@@ -769,7 +799,7 @@ private fun EmoteReactionBar(
                 Text(
                     text = "共 ${items.size} 种表情 · 可上下滑动",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = xs.text3,
                 )
             }
         }
@@ -783,6 +813,7 @@ private fun EmotePickerSheetContent(
     onPick: (String, String) -> Unit,
     onClose: () -> Unit,
 ) {
+    val xs = XsPalette
     var selectedGroupId by remember { mutableStateOf("featured") }
     val viewerEmoteIds = controller.platformUserReactions[mod.id].orEmpty()
     val busy = controller.reactionBusyModId == mod.id
@@ -793,11 +824,14 @@ private fun EmotePickerSheetContent(
             GameEmoteCatalog.GROUPS.firstOrNull { it.id == selectedGroupId }?.emotes ?: emptyList()
         }
     }
+    val groupItems = remember {
+        listOf("featured" to "常用推荐") + GameEmoteCatalog.GROUPS.map { it.id to it.name }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 18.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
@@ -806,7 +840,11 @@ private fun EmotePickerSheetContent(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("添加角色表情", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                Text(
+                    text = "添加角色表情",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
+                    color = xs.text,
+                )
                 Text(
                     text = if (viewerEmoteIds.isNotEmpty()) {
                         "${mod.name} · 已添加 ${viewerEmoteIds.size} 个（可连续多选）"
@@ -814,41 +852,39 @@ private fun EmotePickerSheetContent(
                         "${mod.name} · 支持免登录连续添加多个表情"
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = xs.text3,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 if (viewerEmoteIds.isNotEmpty()) {
-                    TextButton(enabled = !busy, onClick = { onPick("", "clear") }) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("清空")
-                    }
+                    XsButton(
+                        text = "清空",
+                        onClick = { onPick("", "clear") },
+                        enabled = !busy,
+                        style = XsButtonStyle.Quiet,
+                        leadingIcon = Icons.Rounded.DeleteOutline,
+                        compact = true,
+                    )
                 }
-                TextButton(onClick = onClose) {
-                    Text("完成")
-                }
+                XsButton(
+                    text = "完成",
+                    onClick = onClose,
+                    style = XsButtonStyle.Primary,
+                    compact = true,
+                )
             }
         }
 
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            item(key = "featured") {
-                FilterChip(
-                    selected = selectedGroupId == "featured",
-                    onClick = { selectedGroupId = "featured" },
-                    label = { Text("常用推荐", maxLines = 1, softWrap = false) },
-                )
-            }
-            items(GameEmoteCatalog.GROUPS, key = { it.id }) { group ->
-                FilterChip(
-                    selected = selectedGroupId == group.id,
-                    onClick = { selectedGroupId = group.id },
-                    label = { Text(group.name, maxLines = 1, softWrap = false) },
-                )
-            }
-        }
+        XsFilterStrip(
+            items = groupItems,
+            selectedKey = selectedGroupId,
+            onSelect = { selectedGroupId = it },
+        )
 
         LazyVerticalGrid(
             columns = GridCells.Fixed(4),
@@ -861,14 +897,15 @@ private fun EmotePickerSheetContent(
             gridItems(displayEmotes, key = { it.id }) { emote ->
                 val isSelected = emote.id in viewerEmoteIds
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isSelected) xs.tile else xs.bg,
                     border = BorderStroke(
                         width = if (isSelected) 1.5.dp else 1.dp,
-                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                        color = if (isSelected) xs.pinkText else xs.line,
                     ),
+                    shadowElevation = 0.dp,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable(enabled = !busy) { onPick(emote.id, "toggle") },
                 ) {
                     Column(
@@ -886,6 +923,7 @@ private fun EmotePickerSheetContent(
                         Text(
                             text = if (emote.animated) "${emote.name.replace("（动态）", "")}·动" else emote.name,
                             style = MaterialTheme.typography.labelSmall,
+                            color = if (isSelected) xs.pinkText else xs.text2,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
@@ -900,94 +938,109 @@ private fun EmotePickerSheetContent(
 
 @Composable
 private fun PlatformLoginDialog(controller: AppController) {
-    var modeTab by remember { mutableStateOf(0) } // 0=login, 1=register
+    val xs = XsPalette
+    var modeTab by remember { mutableStateOf(0) }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
+    val tfColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = xs.outlineStrong,
+        unfocusedBorderColor = xs.outline,
+        focusedTextColor = xs.text,
+        unfocusedTextColor = xs.text,
+        focusedLabelColor = xs.text2,
+        unfocusedLabelColor = xs.text3,
+        cursorColor = xs.pink,
+    )
 
-    AlertDialog(
+    XsDialog(
+        title = "星枢平台账号",
         onDismissRequest = {
             if (!controller.platformAuthBusy) {
                 controller.showPlatformLoginDialog = false
                 controller.pendingReactionAfterLogin = null
             }
         },
-        title = { Text("星枢平台账号") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "登录或注册星枢平台账号后，可将表情表态与收藏跨设备同步（未登录也可免登录直接为模组加表情）。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                TabRow(selectedTabIndex = modeTab) {
-                    Tab(selected = modeTab == 0, onClick = { modeTab = 0 }, text = { Text("登录") })
-                    Tab(selected = modeTab == 1, onClick = { modeTab = 1 }, text = { Text("注册") })
-                }
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { username = it },
-                    label = { Text("用户名") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (modeTab == 1) {
-                    OutlinedTextField(
-                        value = displayName,
-                        onValueChange = { displayName = it },
-                        label = { Text("昵称（选填）") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = { Text("密码") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (controller.platformAuthError.isNotBlank()) {
-                    Text(
-                        text = controller.platformAuthError,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(
-                enabled = !controller.platformAuthBusy,
-                onClick = {
-                    controller.showPlatformLoginDialog = false
-                    controller.pendingReactionAfterLogin = null
-                },
+        footer = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
             ) {
-                Text("取消")
+                XsButton(
+                    text = "取消",
+                    onClick = {
+                        controller.showPlatformLoginDialog = false
+                        controller.pendingReactionAfterLogin = null
+                    },
+                    enabled = !controller.platformAuthBusy,
+                    style = XsButtonStyle.Quiet,
+                    compact = true,
+                )
+                XsButton(
+                    text = if (modeTab == 0) "登录" else "注册并登录",
+                    onClick = {
+                        if (modeTab == 0) {
+                            controller.platformLogin(username, password)
+                        } else {
+                            controller.platformRegister(username, password, displayName)
+                        }
+                    },
+                    enabled = !controller.platformAuthBusy,
+                    loading = controller.platformAuthBusy,
+                    style = XsButtonStyle.Primary,
+                    compact = true,
+                )
             }
         },
-        confirmButton = {
-            Button(
-                enabled = !controller.platformAuthBusy,
-                onClick = {
-                    if (modeTab == 0) {
-                        controller.platformLogin(username, password)
-                    } else {
-                        controller.platformRegister(username, password, displayName)
-                    }
-                },
-            ) {
-                if (controller.platformAuthBusy) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Spacer(modifier = Modifier.width(6.dp))
-                }
-                Text(if (modeTab == 0) "登录" else "注册并登录")
-            }
-        },
-    )
+    ) {
+        Text(
+            text = "登录或注册星枢平台账号后，可将表情表态与收藏跨设备同步（未登录也可免登录直接为模组加表情）。",
+            style = MaterialTheme.typography.bodySmall,
+            color = xs.text3,
+        )
+        XsSegmentedControl(
+            items = listOf("登录", "注册"),
+            selectedIndex = modeTab,
+            onSelect = { modeTab = it },
+        )
+        OutlinedTextField(
+            value = username,
+            onValueChange = { username = it },
+            label = { Text("用户名") },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            colors = tfColors,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (modeTab == 1) {
+            OutlinedTextField(
+                value = displayName,
+                onValueChange = { displayName = it },
+                label = { Text("昵称（选填）") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = tfColors,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it },
+            label = { Text("密码") },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            colors = tfColors,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (controller.platformAuthError.isNotBlank()) {
+            XsNoteBanner(
+                message = controller.platformAuthError,
+                tone = XsNoteTone.Error,
+            )
+        }
+    }
 }
 
 @Composable
@@ -998,6 +1051,7 @@ private fun EmoteStickerView(
     cornerRadius: Dp,
     controller: AppController,
 ) {
+    val xs = XsPalette
     LaunchedEffect(emoteId) {
         controller.requestEmoteBitmap(emoteId)
     }
@@ -1065,33 +1119,16 @@ private fun EmoteStickerView(
         Box(
             modifier = Modifier
                 .size(size)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(cornerRadius)),
+                .background(xs.bg, RoundedCornerShape(cornerRadius)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = Icons.Rounded.Mood,
                 contentDescription = contentDescription,
                 modifier = Modifier.size((size.value * 0.72f).dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = xs.text3,
             )
         }
-    }
-}
-
-@Composable
-private fun BadgeChip(label: String, highlighted: Boolean = false) {
-    Surface(
-        color = if (highlighted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
-        shape = RoundedCornerShape(999.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
-            ),
-            color = if (highlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-        )
     }
 }
 
@@ -1103,6 +1140,7 @@ private fun WorkshopModCard(
     cacheDir: File,
     modifier: Modifier = Modifier,
 ) {
+    val xs = XsPalette
     val previewUrl = mod.previewUrl
     LaunchedEffect(previewUrl) {
         if (previewUrl.isNotBlank()) {
@@ -1135,156 +1173,160 @@ private fun WorkshopModCard(
     val progress = controller.modProgress
     val isDownloading = progress.modId == mod.id
 
-    OutlinedCard(
-        onClick = { controller.workshopDetailMod = mod },
+    XsCard(
         modifier = modifier,
-        colors = CardDefaults.outlinedCardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-        ),
-        shape = MaterialTheme.shapes.large,
+        onClick = { controller.workshopDetailMod = mod },
+        cornerRadius = 20.dp,
+        contentPadding = PaddingValues(14.dp),
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top,
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(66.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (isInstalled) xs.raised else xs.tile),
+                contentAlignment = Alignment.Center,
             ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.size(64.dp),
-                ) {
-                    if (thumb != null) {
-                        Image(
-                            bitmap = thumb,
-                            contentDescription = mod.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (mod.isXspkgModule()) Icons.Rounded.AutoFixHigh else Icons.Rounded.Image,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(28.dp),
-                            )
-                        }
-                    }
-                }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = mod.name,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                if (thumb != null) {
+                    Image(
+                        bitmap = thumb,
+                        contentDescription = mod.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
                     )
+                } else {
+                    // Desktop Hub serif monogram fallback (.xs-glyph-char)
                     Text(
-                        text = buildString {
-                            append(mod.author.ifEmpty { "星枢社区" })
-                            if (mod.version.isNotBlank()) append(" · v${mod.version}")
-                            append(" · ${mod.downloads} 次下载")
-                            if (mod.sizeBytes > 0L) append(" · ${PayloadDownloadManager.formatBytes(mod.sizeBytes)}")
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                        text = mod.name.trim().take(1).ifEmpty { "星" },
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Black,
+                        ),
+                        color = if (isInstalled) xs.yellow else xs.tileFg,
                     )
                 }
-            }
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (mod.categoryLabel.isNotBlank()) {
-                    BadgeChip(mod.categoryLabel)
-                }
-                BadgeChip(
-                    if (mod.androidInstallable) mod.platformLabel.ifEmpty { "手机端 (PE)" }
-                    else "仅 PC 端"
-                )
                 if (hasUpdate) {
-                    BadgeChip("有更新", highlighted = true)
-                } else if (isInstalled) {
-                    BadgeChip("已安装")
-                } else if (isCached) {
-                    BadgeChip("已缓存")
+                    XsCornerMark(
+                        modifier = Modifier.align(Alignment.TopEnd),
+                        size = 13.dp,
+                    )
                 }
             }
 
-            if (mod.description.isNotBlank()) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = mod.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = mod.name,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    color = xs.text,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = buildString {
+                        append(mod.author.ifEmpty { "星枢社区" })
+                        if (mod.version.isNotBlank()) append(" · v${mod.version}")
+                        append(" · ${mod.downloads} 下载")
+                        if (mod.sizeBytes > 0L) append(" · ${PayloadDownloadManager.formatBytes(mod.sizeBytes)}")
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = xs.text3,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
 
-            EmoteReactionBar(mod = mod, controller = controller)
-
-            if (isDownloading) {
-                val frac = if (progress.total > 0L) (progress.received.toFloat() / progress.total.toFloat()).coerceIn(0f, 1f) else 0f
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "${progress.stage} (${PayloadDownloadManager.formatBytes(progress.received)} / ${PayloadDownloadManager.formatBytes(progress.total)})",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    if (progress.total > 0L) {
-                        LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
-                    } else {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-                }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (mod.categoryLabel.isNotBlank()) {
+                XsTag(
+                    text = mod.categoryLabel,
+                    tone = workshopCategoryTagTone(mod.category, mod.categoryLabel),
+                )
             }
+            if (mod.isPluginMod()) {
+                XsTag("含代码", tone = XsTagTone.Attention)
+            }
+            XsTag(
+                text = if (mod.androidInstallable) mod.platformLabel.ifEmpty { "手机端 (PE)" } else "仅 PC 端",
+                tone = XsTagTone.Plain,
+            )
+            if (hasUpdate) {
+                XsTag("有更新", tone = XsTagTone.Attention)
+            } else if (isInstalled) {
+                XsTag("已安装", tone = XsTagTone.Ok)
+            } else if (isCached) {
+                XsTag("已缓存", tone = XsTagTone.Plain)
+            }
+        }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedButton(
-                    onClick = { controller.workshopDetailMod = mod },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Text("详情")
-                }
-                if (mod.androidInstallable) {
-                    Button(
-                        onClick = { controller.pendingWorkshopPromptMod = mod },
-                        enabled = !controller.modTaskBusy && !controller.busy,
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (hasUpdate) Icons.Rounded.SystemUpdateAlt else Icons.Rounded.Download,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            when {
-                                hasUpdate -> "更新"
-                                isInstalled -> "重新安装"
-                                else -> "下载并安装"
-                            }
-                        )
-                    }
-                } else {
-                    FilledTonalButton(
-                        onClick = { controller.openExternalBrowser(mod.webDetailUrl()) },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("网页查看")
-                    }
-                }
+        if (mod.description.isNotBlank()) {
+            Text(
+                text = mod.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = xs.text2,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        EmoteReactionBar(mod = mod, controller = controller)
+
+        if (isDownloading) {
+            val frac = if (progress.total > 0L) (progress.received.toFloat() / progress.total.toFloat()).coerceIn(0f, 1f) else null
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(
+                    text = "${progress.stage} (${PayloadDownloadManager.formatBytes(progress.received)} / ${PayloadDownloadManager.formatBytes(progress.total)})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = xs.text2,
+                )
+                XsStepProgressBar(progress = frac, onDark = false)
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            XsButton(
+                text = "详情",
+                onClick = { controller.workshopDetailMod = mod },
+                style = XsButtonStyle.Outline,
+                compact = true,
+            )
+            if (mod.androidInstallable) {
+                XsButton(
+                    text = when {
+                        hasUpdate -> "更新"
+                        isInstalled -> "重新安装"
+                        else -> "下载并安装"
+                    },
+                    onClick = { controller.pendingWorkshopPromptMod = mod },
+                    enabled = !controller.modTaskBusy && !controller.busy,
+                    style = if (hasUpdate) XsButtonStyle.Launch else XsButtonStyle.Primary,
+                    leadingIcon = if (hasUpdate) Icons.Rounded.SystemUpdateAlt else Icons.Rounded.Download,
+                    compact = true,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                XsButton(
+                    text = "网页查看",
+                    onClick = { controller.openExternalBrowser(mod.webDetailUrl()) },
+                    style = XsButtonStyle.Quiet,
+                    leadingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
+                    compact = true,
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
     }
