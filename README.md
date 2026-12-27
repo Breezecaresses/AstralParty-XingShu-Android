@@ -19,8 +19,8 @@
 </p>
 
 <p align="center">
-  <a href="https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/assets/launcher-runtime/android-releases/v0.2.6/XingShu_Android_0.2.6.apk">⚡ EdgeOne CDN Direct APK (v0.2.6)</a> ·
-  <a href="https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/assets/launcher-runtime/android-releases/v0.2.6/XingShu_Android_0.2.6.zip">Direct Bundle ZIP</a> ·
+  <a href="https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/assets/launcher-runtime/android-releases/v0.3.1/XingShu_Android_0.3.1.apk">⚡ EdgeOne CDN Direct APK (v0.3.1)</a> ·
+  <a href="https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/assets/launcher-runtime/android-releases/v0.3.1/XingShu_Android_0.3.1.zip">Direct Bundle ZIP</a> ·
   <a href="https://github.com/Breezecaresses/AstralParty-XingShu-Android/releases/latest">GitHub Releases</a> ·
   <a href="https://github.com/Breezecaresses/AstralParty-XingShu">🖥️ Main Desktop / Web Repo</a> ·
   <a href="https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/">🌐 Web Workshop</a> ·
@@ -34,8 +34,8 @@
 
 ## Highlights
 
-- **Pure Launcher & Independent Runtime Hot-Updates**: Zero APK repackaging; installs verified core runtime (`android-preview8.60`) via Shizuku or Wireless/USB ADB with lossless restore.
-- **16 Official Modules & Legacy Residue Cleaner**: Toggle or batch install/uninstall all 16 official in-game modules and clean retired legacy `.module` artifacts in one tap.
+- **Pure Launcher & Independent Runtime Hot-Updates**: Zero APK repackaging; installs verified core runtime (`android-preview9.01`) via Root, Wireless/USB ADB, or Shizuku with lossless restore and in-game zero-permission direct core hot-updating.
+- **38 Official Modules & Touch-Adapted Dual Settings Center**: Toggle all 38 official modules (plus native artwork toggle), with the new mobile-adapted **Tiles & Beside** in-game settings center.
 - **Game Customize Workbench**: Configure in-game **Lobby Background** (`lobbybg/xingshu_lobby_bg.json`, 16:9 media thumbnail preview, image/video/USM import, scaling/brightness/speed/audio controls), **Fonts & Home UI Debug** (`xingshu_customize_debug.json`), and Material You themes.
 - **Live Workshop & Character Emote Reactions**: Built-in Android PE Mod Workshop with XingShu Platform Account login/register and 436 character emote reactions synced with Web and Desktop.
 

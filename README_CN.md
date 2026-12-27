@@ -19,8 +19,8 @@
 </p>
 
 <p align="center">
-  <a href="https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/assets/launcher-runtime/android-releases/v0.2.6/XingShu_Android_0.2.6.apk">⚡ 国内高速直链下载 v0.2.6 APK</a> ·
-  <a href="https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/assets/launcher-runtime/android-releases/v0.2.6/XingShu_Android_0.2.6.zip">国内直链整合包 ZIP</a> ·
+  <a href="https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/assets/launcher-runtime/android-releases/v0.3.1/XingShu_Android_0.3.1.apk">⚡ 国内高速直链下载 v0.3.1 APK</a> ·
+  <a href="https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/assets/launcher-runtime/android-releases/v0.3.1/XingShu_Android_0.3.1.zip">国内直链整合包 ZIP</a> ·
   <a href="https://github.com/Breezecaresses/AstralParty-XingShu-Android/releases/latest">GitHub Releases</a> ·
   <a href="https://github.com/Breezecaresses/AstralParty-XingShu">🖥️ 返回电脑端主仓库</a> ·
   <a href="https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/">🌐 在线网页工坊</a> ·
@@ -34,8 +34,8 @@
 
 ## 核心特性
 
-- **纯净启动 + 独立核心框架热更新**：不侵入修改游戏签名；接入无线调试 ADB 或 Shizuku 后一键安装与校验 **`1.0.0-android-preview8.60`**，支持无损还原官方原版。
-- **16 项官方功能模块 & 残留清理**：支持手牌监视、对局统计、自动社交、怪物行动可视、防御与卡牌点数、击飞预测、梅加斯伤害计算、角色状态/Buff、自定义大厅背景等 16 项模块独立开关、一键全装/全卸与旧版残留自动清理。
+- **纯净启动 + 独立核心框架热更新**：不侵入修改游戏签名；接入 Root / 无线调试 ADB / Shizuku 后一键安装与校验 **`1.0.0-android-preview9.01`**，支持无损还原官方原版与游戏内免权限直连热更新。
+- **38 项官方功能模块 & 手机端「格子 / 靠边」局内设置中心**：支持全部 38 项官方模块与原版立绘反和谐独立开关，内嵌深度适配安全区与触控防误触的全新双样式局内设置中心。
 - **桌面端对齐的游戏自定义工作台**：手机端「自定义」页内置 **游戏主页背景**（16:9 缩略图预览、图片/视频/USM 导入、缩放/亮度/倍速/静音与伴音调节）、**卡牌/音效/角色/资源包管理跳转**、**字体与主界面调试**，以及 Material You 色板与启动器壁纸。
 - **实时工坊与角色表情回应**：内置星枢模组工坊（适配 `.xspkg` 与 `modimg/` 贴图包）、星枢平台账号登录/注册、以及 36 位游戏角色共 436 枚贴图表情回应。
 
