@@ -52,6 +52,7 @@ object OfficialModulesCatalog {
         OfficialModule("action-guard", "战局守护", "持续监视局内动作响应与连接状态，异常卡住时自动保护并协助安全恢复", "对局信息"),
         OfficialModule("replay-player", "局内录像", "随时在游戏内加载并回放本地或云端对局录像，方便复盘每轮细节", "对局信息"),
         OfficialModule("portrait-choice", "立绘版本", "给单个角色或单套皮肤指定用纯真天使还是正常版立绘，其他的仍按游戏的设置显示。其他玩家看到的不变", "操作与画面"),
+        OfficialModule("card-art-choice", "自定义手牌", "给单张手牌或事件牌指定自定义图片或强制恢复原版卡面；支持局内看图点选、原版与自定义同屏对比、自动裁剪适配与局内实时刷新。其他玩家看到的不变", "操作与画面"),
         OfficialModule("static-portraits", "立绘替换", "自定义角色立绘、卡面与动态素材显示设置，适配社区立绘与卡面资源包", "操作与画面"),
         OfficialModule("lobby-background", "自定义大厅背景", "无损挂载自定义大厅视频/图片/USM/VKVLoop 素材，独立按需安装，不写死进核心框架", "操作与画面"),
         OfficialModule("auto-thanks", "自动快捷致谢", "收到队友赠牌、星币转账或治疗时自动触发原生快捷感谢表情与语音回应", "快捷与娱乐"),
