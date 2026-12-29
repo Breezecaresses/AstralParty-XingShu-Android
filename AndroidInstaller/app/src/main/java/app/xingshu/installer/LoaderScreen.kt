@@ -30,7 +30,6 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
@@ -462,12 +461,27 @@ private fun LoaderQuickModBoard(
                                     verticalArrangement = Arrangement.SpaceBetween,
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
-                                    Icon(
-                                        imageVector = if (isNativeAntiCensor) Icons.Rounded.Image else Icons.Rounded.Extension,
-                                        contentDescription = mod.name,
-                                        tint = if (isOn) xs.yellow else xs.cellOffGlyph,
-                                        modifier = Modifier.size(21.dp),
-                                    )
+                                    val glyph = ModuleGlyphs.of(mod.id)
+                                    val glyphColor = if (isOn) xs.yellow else xs.cellOffGlyph
+                                    if (glyph != null) {
+                                        Icon(
+                                            imageVector = glyph,
+                                            contentDescription = null,
+                                            tint = glyphColor,
+                                            modifier = Modifier.size(24.dp),
+                                        )
+                                    } else {
+                                        // Modules added later have no glyph yet; the modules page does the same.
+                                        Text(
+                                            text = mod.name.take(1),
+                                            style = MaterialTheme.typography.titleLarge.copy(
+                                                fontSize = 17.sp,
+                                                lineHeight = 24.sp,
+                                                fontWeight = FontWeight.Black,
+                                            ),
+                                            color = glyphColor,
+                                        )
+                                    }
                                     Text(
                                         text = mod.name,
                                         style = MaterialTheme.typography.labelSmall.copy(
