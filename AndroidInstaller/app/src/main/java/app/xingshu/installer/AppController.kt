@@ -97,6 +97,14 @@ data class InstalledModEntry(
     fun isPluginMod(): Boolean = installKind.equals("plugin_mod", ignoreCase = true) || pluginCount > 0
 }
 
+/** Switches that could not be written, kept until the player taps another one or opens another module. */
+data class ModuleToggleFailure(val names: List<String>, val reason: String) {
+    val message: String get() = "未能切换${names.joinToString("") { "「$it」" }}：$reason"
+}
+
+/** A button shown inside the snackbar, such as "撤销" after a batch action. */
+class SnackbarAction(val label: String, val onAction: () -> Unit)
+
 data class RuntimeProgressState(
     val active: Boolean = false,
     val received: Long = 0L,
@@ -209,6 +217,9 @@ internal class AppController(private val activity: Activity) {
 
     var activeTab by mutableStateOf(NavTab.LAUNCH)
     var snackbarMessage by mutableStateOf<String?>(null)
+    /** Optional button next to [snackbarMessage]; always replaced or cleared together with it. */
+    var snackbarAction by mutableStateOf<SnackbarAction?>(null)
+        private set
 
     // Transport & privilege state
     var useRoot by mutableStateOf(false)
@@ -287,6 +298,24 @@ internal class AppController(private val activity: Activity) {
 
     // Official modular switches + installed workshop mods
     val officialModuleStates = mutableStateMapOf<String, String>()
+    /** Goes up whenever the module states are re-read or changed in bulk, but not for a single switch. */
+    var officialModulesRevision by mutableIntStateOf(0)
+        private set
+    /** Why the last single switch was not written; shown in the detail sheet, which covers the snackbar. */
+    var moduleToggleError by mutableStateOf<ModuleToggleFailure?>(null)
+        private set
+
+    private class PendingModuleSwitch(val enable: Boolean, val serial: Int)
+
+    /** Switches already flipped on screen while their files are still being written, one after another. */
+    private val pendingModuleSwitches = mutableStateMapOf<String, PendingModuleSwitch>()
+    private var moduleSwitchSerial = 0
+    private var moduleSwitchesRunning by mutableIntStateOf(0)
+    private var nativeSwitchesRunning = 0
+
+    /** Something other than single switches is running, so a tap on a switch could not be queued. */
+    val moduleSwitchesLocked: Boolean
+        get() = busy || (batchModsBusy && moduleSwitchesRunning == 0)
     val legacyModuleIds = mutableStateListOf<String>()
     val installedMods = mutableStateListOf<InstalledModEntry>()
     var activeModuleCount by mutableIntStateOf(0)
@@ -708,12 +737,75 @@ internal class AppController(private val activity: Activity) {
     }
 
     fun toast(msg: String) {
+        toast(msg, null)
+    }
+
+    private fun toast(msg: String, action: SnackbarAction?) {
+        snackbarAction = action
         snackbarMessage = msg
         appendLog(msg)
     }
 
     fun consumeSnackbar() {
         snackbarMessage = null
+        snackbarAction = null
+    }
+
+    fun clearModuleToggleError() {
+        moduleToggleError = null
+    }
+
+    private fun moduleName(id: String): String = officialModules.firstOrNull { it.id == id }?.name ?: id
+
+    private fun reportModuleToggleError(id: String, reason: String) {
+        if (disposed) return
+        // The write may have stopped half way, so show what is really in the game folder.
+        refreshInstalledModsAsync()
+        // Tapped again in the meantime: the later write decides.
+        if (pendingModuleSwitches.containsKey(id)) return
+        val names = (moduleToggleError?.names.orEmpty() + moduleName(id)).distinct()
+        val failure = ModuleToggleFailure(names, reason)
+        moduleToggleError = failure
+        toast(failure.message)
+    }
+
+    /** Says a switch was written, unless that would replace the message about one that was not. */
+    private fun reportModuleToggled(id: String, msg: String) {
+        moduleToggleError?.let { failure ->
+            val rest = failure.names - moduleName(id)
+            moduleToggleError = if (rest.isEmpty()) null else failure.copy(names = rest)
+        }
+        if (moduleToggleError == null) toast(msg) else appendLog(msg)
+    }
+
+    /** The switch as the player left it, even when the file is not written yet. */
+    fun isModuleOn(id: String): Boolean =
+        pendingModuleSwitches[id]?.enable ?: (officialModuleStates[id] == "enabled")
+
+    private fun beginModuleSwitch(id: String, enable: Boolean): Int {
+        val serial = ++moduleSwitchSerial
+        moduleToggleError = null
+        pendingModuleSwitches[id] = PendingModuleSwitch(enable, serial)
+        if (id == OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID) {
+            nativeSwitchesRunning++
+            nativeAntiCensorBusy = true
+        } else {
+            moduleSwitchesRunning++
+            batchModsBusy = true
+        }
+        return serial
+    }
+
+    private fun endModuleSwitch(id: String, serial: Int) {
+        // A later tap on the same module keeps its own entry until it is written too.
+        if (pendingModuleSwitches[id]?.serial == serial) pendingModuleSwitches.remove(id)
+        if (id == OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID) {
+            nativeSwitchesRunning--
+            if (nativeSwitchesRunning == 0) nativeAntiCensorBusy = false
+        } else {
+            moduleSwitchesRunning--
+            if (moduleSwitchesRunning == 0) batchModsBusy = false
+        }
     }
 
     fun appendLog(msg: String) {
@@ -968,8 +1060,42 @@ internal class AppController(private val activity: Activity) {
         }
     }
 
+    private var launchWaiting = false
+
     fun launchSelectedGame() {
         val pkg = selectedChannel()?.packageName ?: selectedPackageName
+        if (!batchModsBusy && !nativeAntiCensorBusy) {
+            launchGameNow(pkg)
+            return
+        }
+        // Module files cannot be changed while the game runs, so everything already queued goes first.
+        toast("正在写入模组设置，完成后启动游戏。")
+        if (launchWaiting) return
+        launchWaiting = true
+        launchAfterModuleWrites(pkg)
+    }
+
+    private fun launchAfterModuleWrites(pkg: String) {
+        // The writes share this single worker, so this runs after all that are queued by now.
+        worker.execute {
+            activity.runOnUiThread {
+                if (disposed || !launchWaiting) return@runOnUiThread
+                if (batchModsBusy || nativeAntiCensorBusy) {
+                    launchAfterModuleWrites(pkg)
+                    return@runOnUiThread
+                }
+                launchWaiting = false
+                val failure = moduleToggleError
+                when {
+                    failure != null -> toast("${failure.message}\n已取消本次启动，可再次点击“启动游戏”。")
+                    pkg != selectedPackageName -> toast("已切换到其他渠道，已取消本次启动。")
+                    else -> launchGameNow(pkg)
+                }
+            }
+        }
+    }
+
+    private fun launchGameNow(pkg: String) {
         val session = boundSession
         try {
             val launch = appContext.packageManager.getLaunchIntentForPackage(pkg)
@@ -1488,7 +1614,8 @@ internal class AppController(private val activity: Activity) {
         }
     }
 
-    fun scanPackagesAndInspect() {
+    /** [announce] says what came out of it, for pages where the result would otherwise go unnoticed. */
+    fun scanPackagesAndInspect(announce: Boolean = false) {
         if (!isPrivilegeReady()) {
             scanOfflinePackages()
             worker.execute {
@@ -1501,6 +1628,7 @@ internal class AppController(private val activity: Activity) {
             return
         }
         val pkg = selectedPackageName
+        val stateBefore = selectedChannel()?.installState
         busy = true
         worker.execute {
             try {
@@ -1514,6 +1642,11 @@ internal class AppController(private val activity: Activity) {
                     applyScannedPackages(scanJson)
                     lastResultText = inspectOut
                     appendLog("渠道检测完成：${inspectOut.lineSequence().firstOrNull() ?: ""}")
+                    if (announce) {
+                        val result = if (selectedChannel()?.installState == stateBefore) "状态没有变化" else "状态已更新"
+                        val running = if (inspectOut.contains("游戏仍在运行")) "游戏仍在运行，安装前请先完全退出。" else ""
+                        toast("已重新检查，$result。$running")
+                    }
                 }
                 refreshInstalledModsAsync()
                 refreshSpeedEngineStatusAsync()
@@ -1676,7 +1809,7 @@ internal class AppController(private val activity: Activity) {
     // ---- 18 Official Modules & Mods Management ----
 
     fun refreshInstalledModsAsync() {
-        if (!isPrivilegeReady()) return
+        if (disposed || !isPrivilegeReady()) return
         val pkg = selectedPackageName
         worker.execute {
             try {
@@ -1694,14 +1827,18 @@ internal class AppController(private val activity: Activity) {
     }
 
     fun toggleNativeAntiCensor(enable: Boolean) {
-        if (busy || batchModsBusy || nativeAntiCensorBusy) return
+        if (moduleSwitchesLocked) {
+            toast("正在处理其他操作，请稍后再试。")
+            return
+        }
         if (!isPrivilegeReady()) {
             showConnectSheet = true
             toast("请先连接 Root、无线调试或 Shizuku，即可免框架开启「原版立绘反和谐」。")
             return
         }
         val pkg = selectedPackageName
-        nativeAntiCensorBusy = true
+        val moduleId = OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID
+        val serial = beginModuleSwitch(moduleId, enable)
         worker.execute {
             try {
                 val respJson = withPrivilegeBlocking(
@@ -1711,12 +1848,12 @@ internal class AppController(private val activity: Activity) {
                 )
                 val parsed = MiniJson.parseObject(respJson)
                 activity.runOnUiThread {
-                    nativeAntiCensorBusy = false
+                    endModuleSwitch(moduleId, serial)
                     if (disposed) return@runOnUiThread
                     if (parsed["ok"] == true) {
                         nativeAntiCensorEnabled = parsed["nativeAntiCensor"] == true
                         if (parsed["officialModules"] is Map<*, *>) {
-                            applyOfficialModulesMap(parsed["officialModules"])
+                            applyOfficialModulesMap(parsed["officialModules"], singleSwitch = true)
                         } else if (nativeAntiCensorEnabled) {
                             officialModuleStates[OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID] = "enabled"
                             activeModuleCount = officialModules.count { officialModuleStates[it.id] == "enabled" }
@@ -1724,7 +1861,8 @@ internal class AppController(private val activity: Activity) {
                             officialModuleStates.remove(OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID)
                             activeModuleCount = officialModules.count { officialModuleStates[it.id] == "enabled" }
                         }
-                        toast(
+                        reportModuleToggled(
+                            moduleId,
                             if (nativeAntiCensorEnabled) {
                                 "已开启「原版立绘反和谐」并解锁设置内「直播模式」开关（免框架），重进游戏即生效"
                             } else {
@@ -1732,13 +1870,13 @@ internal class AppController(private val activity: Activity) {
                             },
                         )
                     } else {
-                        toast(MiniJson.stringField(parsed, "error").ifEmpty { "切换原版立绘反和谐失败" })
+                        reportModuleToggleError(moduleId, MiniJson.stringField(parsed, "error").ifEmpty { "写入失败" })
                     }
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
-                    nativeAntiCensorBusy = false
-                    toast("切换失败：${e.message}")
+                    endModuleSwitch(moduleId, serial)
+                    reportModuleToggleError(moduleId, e.message ?: "写入失败")
                 }
             }
         }
@@ -1749,15 +1887,19 @@ internal class AppController(private val activity: Activity) {
             toggleNativeAntiCensor(enable)
             return
         }
-        if (!OfficialModulesCatalog.isSafeId(id) || busy || batchModsBusy) return
+        if (!OfficialModulesCatalog.isSafeId(id)) return
+        if (moduleSwitchesLocked) {
+            toast("正在处理其他操作，请稍后再试。")
+            return
+        }
         if (!isPrivilegeReady()) {
             showConnectSheet = true
             toast("请先连接 Root、无线调试或 Shizuku，再启停功能模组。")
             return
         }
         val pkg = selectedPackageName
-        val wasActive = officialModuleStates[id] == "enabled"
-        batchModsBusy = true
+        val wasActive = isModuleOn(id)
+        val serial = beginModuleSwitch(id, enable)
         worker.execute {
             try {
                 val respJson = withPrivilegeBlocking(
@@ -1770,37 +1912,35 @@ internal class AppController(private val activity: Activity) {
                     reportOfficialModulesCountAsync(listOf(id))
                 }
                 activity.runOnUiThread {
-                    batchModsBusy = false
+                    endModuleSwitch(id, serial)
                     if (disposed) return@runOnUiThread
                     if (parsed["ok"] == true) {
-                        applyOfficialModulesMap(parsed["officialModules"])
+                        applyOfficialModulesMap(parsed["officialModules"], singleSwitch = true)
                         activeModuleCount = MiniJson.longField(parsed, "activeModuleCount", activeModuleCount.toLong()).toInt()
-                        val modName = officialModules.firstOrNull { it.id == id }?.name ?: id
-                        toast(if (enable) "已开启「$modName」" else "已关闭「$modName」")
+                        reportModuleToggled(id, if (enable) "已启用「${moduleName(id)}」" else "已停用「${moduleName(id)}」")
                     } else {
-                        toast(MiniJson.stringField(parsed, "error").ifEmpty { "切换模组失败" })
+                        reportModuleToggleError(id, MiniJson.stringField(parsed, "error").ifEmpty { "写入失败" })
                     }
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
-                    batchModsBusy = false
-                    toast("切换失败：${e.message}")
+                    endModuleSwitch(id, serial)
+                    reportModuleToggleError(id, e.message ?: "写入失败")
                 }
             }
         }
     }
 
     fun installAllOfficialModules(includeCore: Boolean = true) {
-        if (busy || batchModsBusy) return
+        if (busy || batchModsBusy || nativeAntiCensorBusy) return
         if (!isPrivilegeReady()) {
             showConnectSheet = true
-            toast("请先连接无线调试或 Shizuku，即可一键安装全部 ${officialModules.size} 项官方模组。")
+            toast("请先连接 Root、无线调试或 Shizuku，再启用全部模组。")
             return
         }
         val pkg = selectedPackageName
         val currentState = selectedChannel()?.installState ?: ""
         val prevRuntime = coreSpec.runtimeVersion
-        val beforeActiveIds = officialModuleStates.filterValues { it == "enabled" }.keys.toSet()
         batchModsBusy = true
         worker.execute {
             try {
@@ -1816,12 +1956,14 @@ internal class AppController(private val activity: Activity) {
                             batchModsBusy = false
                             runtimeProgress = RuntimeProgressState()
                             applyScannedPackages(scanJson)
+                            launchWaiting = false
                             toast(out)
                         }
                         return@execute
                     }
                     coreInstalledNow = true
                 }
+                val enabledBefore = readEnabledModulesBlocking(pkg)
                 val csv = OfficialModulesCatalog.idsCsv(targetModules)
                 val respJson = withPrivilegeBlocking(
                     { it.setOfficialModules(pkg, csv, true, false) },
@@ -1830,10 +1972,10 @@ internal class AppController(private val activity: Activity) {
                 )
                 val parsed = MiniJson.parseObject(respJson)
                 val scanJson = withPrivilegeBlocking({ it.scanPackages() }, { it.scanPackages() }, { it.scanPackages() })
-                if (parsed["ok"] == true) {
+                if (parsed["ok"] == true && enabledBefore != null) {
                     val newlyEnabled = targetModules
                         .map { it.id }
-                        .filter { it !in beforeActiveIds }
+                        .filter { it !in enabledBefore }
                     if (newlyEnabled.isNotEmpty()) {
                         reportOfficialModulesCountAsync(newlyEnabled)
                     }
@@ -1846,29 +1988,32 @@ internal class AppController(private val activity: Activity) {
                     if (parsed["ok"] == true) {
                         applyOfficialModulesMap(parsed["officialModules"])
                         activeModuleCount = MiniJson.longField(parsed, "activeModuleCount", activeModuleCount.toLong()).toInt()
-                        toast(
-                            if (coreInstalledNow) {
-                                "已一键安装「星枢官方插件 Mod」并启用全部 ${targetModules.size} 项官方模组！"
-                            } else {
-                                "已一键安装并启用全部 ${targetModules.size} 项官方模组！"
-                            }
-                        )
+                        if (coreInstalledNow) {
+                            // Undo could not take the plugin out again, so it is not offered here.
+                            toast("已安装星枢插件，并启用全部 ${targetModules.size} 项官方模组")
+                        } else {
+                            toast("已启用全部 ${targetModules.size} 项官方模组", undoModuleBatch(pkg, enabledBefore))
+                        }
                     } else {
-                        toast(MiniJson.stringField(parsed, "error").ifEmpty { "一键安装未完成" })
+                        launchWaiting = false
+                        toast(MiniJson.stringField(parsed, "error").ifEmpty { "未能启用全部模组" })
+                        refreshInstalledModsAsync()
                     }
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
                     batchModsBusy = false
                     runtimeProgress = RuntimeProgressState()
-                    toast("一键安装失败：${e.message}")
+                    launchWaiting = false
+                    toast("未能启用全部模组：${e.message}")
+                    refreshInstalledModsAsync()
                 }
             }
         }
     }
 
     fun uninstallAllOfficialModules() {
-        if (busy || batchModsBusy) return
+        if (busy || batchModsBusy || nativeAntiCensorBusy) return
         if (!isPrivilegeReady()) {
             showConnectSheet = true
             toast("请先连接 Root、无线调试或 Shizuku。")
@@ -1878,6 +2023,7 @@ internal class AppController(private val activity: Activity) {
         batchModsBusy = true
         worker.execute {
             try {
+                val enabledBefore = readEnabledModulesBlocking(pkg)
                 val respJson = withPrivilegeBlocking(
                     { it.setOfficialModules(pkg, "all", false, true) },
                     { it.setOfficialModules(pkg, "all", false, true) },
@@ -1889,22 +2035,133 @@ internal class AppController(private val activity: Activity) {
                     if (disposed) return@runOnUiThread
                     if (parsed["ok"] == true) {
                         applyOfficialModulesMap(parsed["officialModules"])
-                        toast("已卸载全部星枢官方功能模组（含历史残留模块）；如需还原纯净原版可点击上方卸载核心插件。")
+                        toast("已停用全部官方模组，星枢插件保留", undoModuleBatch(pkg, enabledBefore))
                     } else {
-                        toast(MiniJson.stringField(parsed, "error").ifEmpty { "卸载未完成" })
+                        launchWaiting = false
+                        toast(MiniJson.stringField(parsed, "error").ifEmpty { "未能停用全部模组" })
+                        refreshInstalledModsAsync()
                     }
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
                     batchModsBusy = false
-                    toast("卸载失败：${e.message}")
+                    launchWaiting = false
+                    toast("未能停用全部模组：${e.message}")
+                    refreshInstalledModsAsync()
+                }
+            }
+        }
+    }
+
+    /**
+     * What is enabled in [pkg] right now, read from the game folder. The list on screen may still be
+     * empty or belong to another channel, which would make undo restore the wrong set.
+     */
+    private fun readEnabledModulesBlocking(pkg: String): Set<String>? {
+        return try {
+            val root = MiniJson.parseObject(
+                withPrivilegeBlocking(
+                    { it.listInstalledMods(pkg) },
+                    { it.listInstalledMods(pkg) },
+                    { it.listInstalledMods(pkg) },
+                ),
+            )
+            val modules = root["officialModules"] as? Map<*, *>
+            if (root["ok"] == true && modules != null) ModuleReading.enabledIds(modules) else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun undoModuleBatch(pkg: String, enabledBefore: Set<String>?): SnackbarAction? {
+        if (enabledBefore == null) return null
+        val now = officialModuleStates.filterValues { it == "enabled" }.keys.toSet()
+        if (ModuleReading.restorePlan(enabledBefore, now).isEmpty) return null
+        return undoAction(pkg, enabledBefore)
+    }
+
+    private fun undoAction(pkg: String, enabledBefore: Set<String>) =
+        SnackbarAction("撤销") { restoreOfficialModules(pkg, enabledBefore) }
+
+    /** Puts the enabled set back to [enabledBefore] after a batch action in the same channel. */
+    private fun restoreOfficialModules(pkg: String, enabledBefore: Set<String>, waited: Boolean = false) {
+        if (busy || batchModsBusy || nativeAntiCensorBusy) {
+            if (waited) {
+                toast("正在处理其他操作，请稍后再撤销。", undoAction(pkg, enabledBefore))
+            } else {
+                toast("当前操作完成后撤销。")
+                worker.execute {
+                    activity.runOnUiThread {
+                        if (!disposed) restoreOfficialModules(pkg, enabledBefore, waited = true)
+                    }
+                }
+            }
+            return
+        }
+        if (pkg != selectedPackageName) {
+            toast("已切换到其他渠道，未能撤销。")
+            return
+        }
+        if (!isPrivilegeReady()) {
+            showConnectSheet = true
+            toast("请先连接 Root、无线调试或 Shizuku，再撤销。", undoAction(pkg, enabledBefore))
+            return
+        }
+        batchModsBusy = true
+        worker.execute {
+            try {
+                val now = readEnabledModulesBlocking(pkg) ?: throw IllegalStateException("读取当前的模组状态失败")
+                val plan = ModuleReading.restorePlan(enabledBefore, now)
+                if (plan.isEmpty) {
+                    activity.runOnUiThread {
+                        batchModsBusy = false
+                        if (disposed) return@runOnUiThread
+                        toast("模组已经是之前的状态")
+                        refreshInstalledModsAsync()
+                    }
+                    return@execute
+                }
+                var parsed: Map<String, Any?> = emptyMap()
+                for ((ids, enable) in listOf(plan.disable to false, plan.enable to true)) {
+                    if (ids.isEmpty()) continue
+                    val csv = OfficialModulesCatalog.toSafeCsv(ids)
+                    val respJson = withPrivilegeBlocking(
+                        { it.setOfficialModules(pkg, csv, enable, false) },
+                        { it.setOfficialModules(pkg, csv, enable, false) },
+                        { it.setOfficialModules(pkg, csv, enable, false) },
+                    )
+                    parsed = MiniJson.parseObject(respJson)
+                    if (parsed["ok"] != true) break
+                }
+                activity.runOnUiThread {
+                    batchModsBusy = false
+                    if (disposed) return@runOnUiThread
+                    if (parsed["ok"] == true) {
+                        applyOfficialModulesMap(parsed["officialModules"])
+                        activeModuleCount = MiniJson.longField(parsed, "activeModuleCount", activeModuleCount.toLong()).toInt()
+                        toast("已撤销，模组恢复为之前的状态")
+                    } else {
+                        launchWaiting = false
+                        toast(
+                            MiniJson.stringField(parsed, "error").ifEmpty { "未能撤销" },
+                            undoAction(pkg, enabledBefore),
+                        )
+                        refreshInstalledModsAsync()
+                    }
+                }
+            } catch (e: Exception) {
+                activity.runOnUiThread {
+                    batchModsBusy = false
+                    launchWaiting = false
+                    toast("未能撤销：${e.message}", undoAction(pkg, enabledBefore))
+                    refreshInstalledModsAsync()
                 }
             }
         }
     }
 
     fun cleanLegacyOfficialModules() {
-        if (busy || batchModsBusy) return
+        if (busy || batchModsBusy || nativeAntiCensorBusy) return
         if (!isPrivilegeReady()) {
             showConnectSheet = true
             toast("请先连接 Root、无线调试或 Shizuku。")
@@ -4618,7 +4875,8 @@ internal class AppController(private val activity: Activity) {
         }
     }
 
-    private fun applyOfficialModulesMap(raw: Any?) {
+    private fun applyOfficialModulesMap(raw: Any?, singleSwitch: Boolean = false) {
+        if (!singleSwitch) officialModulesRevision++
         officialModuleStates.clear()
         legacyModuleIds.clear()
         val map = raw as? Map<*, *> ?: run {

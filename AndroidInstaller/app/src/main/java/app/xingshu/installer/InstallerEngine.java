@@ -428,7 +428,7 @@ final class InstallerEngine {
                 + "目标位置：" + resolvedRel + "\n"
                 + "新文件 SHA256：" + expectedSha.substring(0, 16) + "…（" + written + " B）\n"
                 + "替换前备份：" + snapshot.getParent() + "\n"
-                + "如需恢复，随时可点击「还原原版」。";
+                + "如需恢复，请先安装星枢插件，再点击「还原原版」；不能安装时，请用游戏自带的功能修复资源。";
         } catch (Exception e) {
             return "未完成：" + friendly(e);
         } finally {
@@ -1733,6 +1733,8 @@ final class InstallerEngine {
     }
 
     static final String NATIVE_ANTI_CENSOR_ID = "original-artwork";
+    /** Comma separated module ids as passed to app_process; the full catalog is already longer than 512 characters. */
+    static final String MODULE_IDS_PATTERN = "[a-z0-9,-]{1,4096}";
 
     String setOfficialModules(String packageName, String moduleIdsCsv, boolean enable, boolean remove) {
         try {

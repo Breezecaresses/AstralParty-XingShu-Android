@@ -231,7 +231,7 @@ final class ShizukuShellInstaller extends IInstaller.Stub {
     public synchronized String setOfficialModules(String packageName, String moduleIdsCsv, boolean enable, boolean remove) {
         try {
             String pkg = GamePackageCatalog.requireValidPackageName(packageName);
-            if (moduleIdsCsv == null || !moduleIdsCsv.matches("[a-z0-9,-]{1,512}")) {
+            if (moduleIdsCsv == null || !moduleIdsCsv.matches(InstallerEngine.MODULE_IDS_PATTERN)) {
                 throw new IllegalArgumentException("官方模块参数无效");
             }
             String mode = remove ? "remove" : (enable ? "enable" : "disable");

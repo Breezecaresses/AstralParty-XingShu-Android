@@ -57,8 +57,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
@@ -96,10 +98,16 @@ internal fun XingShuMobileApp(controller: AppController) {
         val xs = XsPalette
         val snackbarHostState = remember { SnackbarHostState() }
         val currentSnack = controller.snackbarMessage
-        LaunchedEffect(currentSnack) {
+        val currentSnackAction = controller.snackbarAction
+        LaunchedEffect(currentSnack, currentSnackAction) {
             if (currentSnack != null) {
-                snackbarHostState.showSnackbar(currentSnack)
+                val result = snackbarHostState.showSnackbar(
+                    message = currentSnack,
+                    actionLabel = currentSnackAction?.label,
+                    duration = if (currentSnackAction == null) SnackbarDuration.Short else SnackbarDuration.Long,
+                )
                 controller.consumeSnackbar()
+                if (result == SnackbarResult.ActionPerformed) currentSnackAction?.onAction?.invoke()
             }
         }
 
@@ -391,7 +399,7 @@ internal fun XingShuMobileApp(controller: AppController) {
                 },
             ) {
                 Text(
-                    text = "即将用本地选择的 UnityFS 核心文件替换目标游戏缓存，替换前会自动备份当前文件，随时可点击「还原原版」恢复。",
+                    text = "即将用本地选择的 UnityFS 核心文件替换目标游戏缓存，替换前会自动备份当前文件。如需恢复，请先安装星枢插件，再点击「还原原版」；不能安装时，请用游戏自带的功能修复资源。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = xs.text2,
                 )
