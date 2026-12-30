@@ -19,8 +19,8 @@
 </p>
 
 <p align="center">
-  <a href="https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/assets/launcher-runtime/android-releases/v0.4.0/XingShu_Android_0.4.0.apk">⚡ EdgeOne CDN Direct APK (v0.4.0)</a> ·
-  <a href="https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/assets/launcher-runtime/android-releases/v0.4.0/XingShu_Android_0.4.0.zip">Direct Bundle ZIP</a> ·
+  <a href="https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/assets/launcher-runtime/android-releases/v0.4.1/XingShu_Android_0.4.1.apk">⚡ EdgeOne CDN Direct APK (v0.4.1)</a> ·
+  <a href="https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/assets/launcher-runtime/android-releases/v0.4.1/XingShu_Android_0.4.1.zip">Direct Bundle ZIP</a> ·
   <a href="https://github.com/Breezecaresses/AstralParty-XingShu-Android/releases/latest">GitHub Releases</a> ·
   <a href="https://github.com/Breezecaresses/AstralParty-XingShu">🖥️ Main Desktop / Web Repo</a> ·
   <a href="https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/">🌐 Web Workshop</a> ·
@@ -34,8 +34,9 @@
 
 ## Highlights
 
-- **Desktop XingShu Hub 1:1 Mobile Port (v0.4.0)**: Rebuilt around the 4-tab Paper/Night architecture (`Home / Mods / Data / Tools` + pushable sub-pages + tablet side rail), all 43 custom square-corner vector glyphs, persistent dark bottom launch dock, and unified Settings/Dual-Account top bar.
-- **Pure Launcher & Independent Runtime Hot-Updates**: Zero APK repackaging; installs verified core runtime (`android-preview9.11`, including PR #33/#35/#36) via Root, Wireless/USB ADB, or Shizuku with lossless restore and zero-privilege in-game hot updates.
+- **Desktop XingShu Hub 1:1 Mobile Port (v0.4.1)**: Rebuilt around the 4-tab Paper/Night architecture (`Home / Mods / Data / Tools` + pushable sub-pages + tablet side rail), all 43 custom square-corner vector glyphs, persistent dark bottom launch dock, and unified Settings/Dual-Account top bar.
+- **In-App Feedback Center, Redacted Diagnostic ZIP & Unified Version Checks (v0.4.1 / Android PR #2)**: Shared feedback board & admin triage across Desktop, Android and Web, per-account drafts, one-click redacted diagnostic ZIP export, `xingshu://feedback` deep link, and unified post-update game checks.
+- **Pure Launcher & Independent Runtime Hot-Updates**: Zero APK repackaging; installs verified core runtime (`android-preview9.12`, including PR #37–#45 such as phone tap-to-open room explanation cards and readable zoomed-out monster nameplates) via Root, Wireless/USB ADB, or Shizuku with lossless restore and zero-privilege in-game hot updates.
 - **43 Official Modules, Zero-Lag Toggling & Mod Presets**: Interactive fixed-slot Home ModBoard, mobile-rewritten plain-language bullet descriptions (integrating PR #1 + 4096-char batch CSV fix), status filters, batch undo, preset save/apply, and `FastModuleShell` + 0ms optimistic coalesced writes.
 - **Data Center, Offline 4-Book Codex & Custom Card Art**: Dual-account SSO WebView portal (Replay Analyzer, Global Stats, Player UID Lookup, Account Hub), offline Codex (38 characters, 79 cards, 100 chips, 30 maps), and dual-tab **Game Look** workbench (**Lobby Background** + **Custom Card Art**).
 - **Live Workshop & Instant Foreground Web Auth**: Full-screen Workshop mod detail pages with 436 character emote reactions, plus instant `< 0.4s` foreground resume sync after browser authorization.
