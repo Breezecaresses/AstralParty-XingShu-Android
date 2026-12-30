@@ -329,16 +329,18 @@ internal class HelpCenter(
     }
 
     fun writeBundleTo(uri: Uri) {
-        packer.execute {
-            val done = runCatching {
-                // The system may have restarted the app while its file picker was open; the zip is still there.
-                val bytes = bundle.packed?.bytes
-                    ?: DiagnosticBundleProvider.folder(activity.applicationContext).listFiles().orEmpty().single().readBytes()
-                checkNotNull(activity.contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
-            }.isSuccess
-            onUi {
-                controller.toast(if (done) "诊断包已存好，请把它发到 QQ 群。" else "没有存成，请换一个位置重试。")
-                if (done) bundle.close()
+        runCatching {
+            packer.execute {
+                val done = runCatching {
+                    // The system may have restarted the app while its file picker was open; the zip is still there.
+                    val bytes = bundle.packed?.bytes
+                        ?: DiagnosticBundleProvider.folder(activity.applicationContext).listFiles().orEmpty().single().readBytes()
+                    checkNotNull(activity.contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
+                }.isSuccess
+                onUi {
+                    controller.toast(if (done) "诊断包已存好，请把它发到 QQ 群。" else "没有存成，请换一个位置重试。")
+                    if (done) bundle.close()
+                }
             }
         }
     }
