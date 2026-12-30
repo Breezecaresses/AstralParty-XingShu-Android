@@ -1,5 +1,7 @@
 package app.xingshu.installer
 
+import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -28,24 +30,22 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.PlayCircle
-import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.rounded.AdminPanelSettings
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -57,8 +57,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
@@ -69,6 +71,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
@@ -96,11 +99,22 @@ internal fun XingShuMobileApp(controller: AppController) {
         val xs = XsPalette
         val snackbarHostState = remember { SnackbarHostState() }
         val currentSnack = controller.snackbarMessage
-        LaunchedEffect(currentSnack) {
+        val currentSnackAction = controller.snackbarAction
+        LaunchedEffect(currentSnack, currentSnackAction) {
             if (currentSnack != null) {
-                snackbarHostState.showSnackbar(currentSnack)
+                val result = snackbarHostState.showSnackbar(
+                    message = currentSnack,
+                    actionLabel = currentSnackAction?.label,
+                    duration = if (currentSnackAction == null) SnackbarDuration.Short else SnackbarDuration.Long,
+                )
                 controller.consumeSnackbar()
+                if (result == SnackbarResult.ActionPerformed) currentSnackAction?.onAction?.invoke()
             }
+        }
+
+        val currentSubPage = controller.currentSubPage
+        BackHandler(enabled = currentSubPage != null) {
+            controller.popSubPage()
         }
 
         val hasWallpaper = controller.wallpaperBitmap != null
@@ -109,13 +123,13 @@ internal fun XingShuMobileApp(controller: AppController) {
         val isExpandedRail = config.screenWidthDp >= 780
 
         val onSelectTab: (NavTab) -> Unit = { tab ->
-            controller.activeTab = tab
-            if (tab == NavTab.WORKSHOP) {
-                controller.refreshWorkshopIfStale(5_000L)
-            } else if (tab == NavTab.CUSTOMIZE) {
-                controller.refreshCustomizeStateAsync()
-            }
+            controller.selectPrimaryTab(tab)
         }
+
+        val showLaunchDock = currentSubPage == null && (
+            controller.activeTab == NavTab.HOME ||
+                (controller.activeTab == NavTab.MODS && controller.modsSubTab != "workshop")
+            )
 
         val snackbarHost: @Composable () -> Unit = {
             SnackbarHost(hostState = snackbarHostState) { data ->
@@ -134,13 +148,19 @@ internal fun XingShuMobileApp(controller: AppController) {
                 .fillMaxSize()
                 .background(xs.bg),
         ) {
-            // Desktop Hub-aligned paper/night veil over optional user background image
+            // Desktop Hub-aligned paper/night veil + blur over optional user background image
             controller.wallpaperBitmap?.let { wall ->
+                val blurDp = ((controller.wallpaperBlur / 100f) * 24f).dp
+                val imageModifier = if (Build.VERSION.SDK_INT >= 31 && controller.wallpaperBlur > 0f) {
+                    Modifier.fillMaxSize().blur(blurDp)
+                } else {
+                    Modifier.fillMaxSize()
+                }
                 Image(
                     bitmap = wall,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = imageModifier,
                 )
                 val veilAlpha = (1f - controller.wallpaperAlpha).coerceIn(0.68f, 0.94f)
                 Box(
@@ -173,12 +193,29 @@ internal fun XingShuMobileApp(controller: AppController) {
                                 .fillMaxHeight(),
                             contentAlignment = Alignment.TopCenter,
                         ) {
-                            Box(
+                            Column(
                                 modifier = Modifier
                                     .widthIn(max = 1160.dp)
                                     .fillMaxSize(),
                             ) {
-                                ActiveScreenHost(controller = controller, onSelectTab = onSelectTab)
+                                if (currentSubPage != null) {
+                                    XingShuSubPageHeaderBar(
+                                        title = currentSubPage.title,
+                                        hasWallpaper = hasWallpaper,
+                                        includeStatusBar = false,
+                                        onBack = { controller.popSubPage() },
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth(),
+                                ) {
+                                    ActiveScreenHost(controller = controller)
+                                }
+                                if (showLaunchDock) {
+                                    LaunchDockHost(controller = controller)
+                                }
                             }
                         }
                     }
@@ -189,18 +226,34 @@ internal fun XingShuMobileApp(controller: AppController) {
                     contentColor = xs.text,
                     snackbarHost = snackbarHost,
                     topBar = {
-                        XingShuMobileTopBar(
-                            controller = controller,
-                            hasWallpaper = hasWallpaper,
-                        )
+                        if (currentSubPage != null) {
+                            XingShuSubPageHeaderBar(
+                                title = currentSubPage.title,
+                                hasWallpaper = hasWallpaper,
+                                includeStatusBar = true,
+                                onBack = { controller.popSubPage() },
+                            )
+                        } else {
+                            XingShuMobileTopBar(
+                                controller = controller,
+                                hasWallpaper = hasWallpaper,
+                            )
+                        }
                     },
                     bottomBar = {
-                        XingShuBottomNavBar(
-                            activeTab = controller.activeTab,
-                            hasWallpaper = hasWallpaper,
-                            hasCoreUpdate = controller.hasCoreFrameworkUpdate(),
-                            onSelect = onSelectTab,
-                        )
+                        if (currentSubPage == null) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                if (showLaunchDock) {
+                                    LaunchDockHost(controller = controller)
+                                }
+                                XingShuBottomNavBar(
+                                    activeTab = controller.activeTab,
+                                    hasWallpaper = hasWallpaper,
+                                    hasCoreUpdate = controller.hasCoreFrameworkUpdate(),
+                                    onSelect = onSelectTab,
+                                )
+                            }
+                        }
                     },
                 ) { innerPadding ->
                     Box(
@@ -208,7 +261,7 @@ internal fun XingShuMobileApp(controller: AppController) {
                             .fillMaxSize()
                             .padding(innerPadding),
                     ) {
-                        ActiveScreenHost(controller = controller, onSelectTab = onSelectTab)
+                        ActiveScreenHost(controller = controller)
                     }
                 }
             }
@@ -391,7 +444,7 @@ internal fun XingShuMobileApp(controller: AppController) {
                 },
             ) {
                 Text(
-                    text = "即将用本地选择的 UnityFS 核心文件替换目标游戏缓存，替换前会自动备份当前文件，随时可点击「还原原版」恢复。",
+                    text = "即将用本地选择的 UnityFS 核心文件替换目标游戏缓存，替换前会自动备份当前文件。如需恢复，请先安装星枢插件，再点击「还原原版」；不能安装时，请用游戏自带的功能修复资源。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = xs.text2,
                 )
@@ -542,7 +595,7 @@ internal fun XingShuMobileApp(controller: AppController) {
                             XsButton(
                                 text = "去登录星枢",
                                 onClick = {
-                                    controller.activeTab = NavTab.SETTINGS
+                                    controller.openSubPage(SubPage.GameAccounts)
                                     controller.startWebLogin()
                                 },
                                 style = XsButtonStyle.Primary,
@@ -589,7 +642,176 @@ internal fun XingShuMobileApp(controller: AppController) {
                 }
             }
         }
+
+        // 6. Global Workshop Install / Update Confirm Dialog
+        val promptMod = controller.pendingWorkshopPromptMod
+        if (promptMod != null) {
+            val promptInstalled = controller.findInstalledWorkshopMod(promptMod)
+            val promptHasUpdate = controller.hasWorkshopModUpdate(promptMod)
+            XsDialog(
+                title = if (promptHasUpdate) "确认更新「${promptMod.name}」" else "确认安装「${promptMod.name}」",
+                onDismissRequest = { controller.pendingWorkshopPromptMod = null },
+                footer = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    ) {
+                        XsButton(
+                            text = "取消",
+                            onClick = { controller.pendingWorkshopPromptMod = null },
+                            style = XsButtonStyle.Quiet,
+                            compact = true,
+                        )
+                        XsButton(
+                            text = if (promptHasUpdate) "确认更新" else "确认安装",
+                            onClick = {
+                                controller.pendingWorkshopPromptMod = null
+                                controller.downloadAndInstallWorkshopMod(promptMod)
+                            },
+                            style = XsButtonStyle.Primary,
+                            compact = true,
+                        )
+                    }
+                },
+            ) {
+                if (promptMod.isPluginMod()) {
+                    XsNoteBanner(
+                        title = "含可执行 C# 代码插件",
+                        message = "该模组包含游戏内托管代码，仅在信任作者与来源时安装；安装前请先彻底退出游戏。",
+                        tone = XsNoteTone.Attention,
+                    )
+                }
+                Text(
+                    text = when {
+                        promptMod.isPluginMod() -> {
+                            val verHint = if (promptHasUpdate && promptInstalled != null) {
+                                val oldVer = if (promptInstalled.version.isNotBlank()) "v${promptInstalled.version}" else "旧版"
+                                "检测到新版本（$oldVer → v${promptMod.version}）。"
+                            } else ""
+                            "${verHint}将下载并通过 SHA-256 与安全白名单校验，自动写入目标渠道 xingshu/plugins/ 独立目录（需安装星枢官方插件 Mod 核心框架并重启游戏生效）；随时可在「模组」页一键卸载。"
+                        }
+                        promptMod.isBundleMod() -> {
+                            val verHint = if (promptMod.versionTitle.isNotBlank()) "（${promptMod.versionTitle}）" else ""
+                            "将下载并通过 SHA-256 校验$verHint，先自动备份游戏原版资源，再原位写入模型/动画与立绘文件；安装前请先彻底退出游戏，随时可在「模组」页一键卸载并无损还原原版。"
+                        }
+                        promptHasUpdate && promptInstalled != null -> {
+                            val oldVer = if (promptInstalled.version.isNotBlank()) "v${promptInstalled.version}" else "旧版"
+                            "检测到工坊新版本（$oldVer → v${promptMod.version}）。将下载并通过 SHA-256 校验后覆盖更新目标渠道 modimg/ 目录；可随时在「模组」页一键卸载。"
+                        }
+                        promptMod.isXspkgModule() ->
+                            "将下载并校验 SHA-256 后写入目标渠道 xingshu/plugins/ 目录（需在「模组」页安装星枢官方插件 Mod 后生效）。"
+                        else ->
+                            "将下载并解压资源写入目标渠道游戏目录；可随时在「模组」页一键卸载。"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = xs.text2,
+                )
+            }
+        }
+
+        // 7. Global Emote Picker Sheet
+        val pickerMod = controller.emotePickerMod
+        if (pickerMod != null) {
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
+                onDismissRequest = { controller.emotePickerMod = null },
+                sheetState = sheetState,
+                containerColor = xs.surface,
+                contentColor = xs.text,
+                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+                tonalElevation = 0.dp,
+            ) {
+                EmotePickerSheetContent(
+                    mod = pickerMod,
+                    controller = controller,
+                    onPick = { emoteId, action ->
+                        controller.toggleModReaction(pickerMod, emoteId, action)
+                        if (action == "clear") {
+                            controller.emotePickerMod = null
+                        }
+                    },
+                    onClose = { controller.emotePickerMod = null },
+                )
+            }
+        }
+
+        // 8. Global XingShu Platform Account Login / Register Dialog
+        if (controller.showPlatformLoginDialog) {
+            PlatformLoginDialog(controller = controller)
+        }
+
+        // 9. Unified Account Menu Sheet (Desktop Topbar Account Popover port)
+        if (controller.showAccountMenu) {
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
+                onDismissRequest = { controller.showAccountMenu = false },
+                sheetState = sheetState,
+                modifier = Modifier.statusBarsPadding(),
+                containerColor = xs.surface,
+                contentColor = xs.text,
+                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+                tonalElevation = 0.dp,
+            ) {
+                UnifiedAccountMenuSheetContent(
+                    controller = controller,
+                    onDismiss = { controller.showAccountMenu = false },
+                )
+            }
+        }
+
+        // 10. Channel Picker Bottom Sheet (Desktop Dock "更改" channel picker)
+        if (controller.showChannelSheet) {
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
+                onDismissRequest = { controller.showChannelSheet = false },
+                sheetState = sheetState,
+                modifier = Modifier.statusBarsPadding(),
+                containerColor = xs.surface,
+                contentColor = xs.text,
+                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+                tonalElevation = 0.dp,
+            ) {
+                ChannelPickerSheetContent(
+                    controller = controller,
+                    onDismiss = { controller.showChannelSheet = false },
+                )
+            }
+        }
     }
+}
+
+@Composable
+private fun LaunchDockHost(controller: AppController) {
+    val ch = controller.selectedChannel()
+    val enabledCount = controller.currentEnabledOfficialIds().size + controller.installedMods.size
+    val activePreset = controller.activeModPreset()
+    val statusSummary = when {
+        controller.runtimeProgress.active -> controller.runtimeProgress.stage.ifBlank { "正在处理核心插件…" }
+        ch == null -> "未检测到游戏 · 点击选择渠道"
+        ch.installState == "installed" && activePreset != null ->
+            "方案「${activePreset.name}」· 载入 $enabledCount 个模组"
+        ch.installState == "installed" ->
+            "星枢核心已就绪 · 启用 $enabledCount 个模组"
+        ch.installState == "upgrade" ->
+            "星枢核心有更新 · 仍可直接启动游戏"
+        else ->
+            "原版通道 · 可直接启动游戏"
+    }
+    val progressFrac = if (controller.runtimeProgress.active) {
+        val p = controller.runtimeProgress
+        if (p.total > 0L) (p.received.toFloat() / p.total.toFloat()).coerceIn(0f, 1f) else null
+    } else null
+
+    XsBottomLaunchDock(
+        channelLabel = ch?.label ?: "未检测渠道",
+        channelVersion = ch?.versionName?.ifBlank { "3.3.0" } ?: "",
+        statusSummary = statusSummary,
+        isLaunchingOrBusy = controller.busy || controller.runtimeProgress.active,
+        progressFraction = progressFrac,
+        launchLabel = if (controller.busy) "处理中…" else "启动游戏",
+        onChangeChannel = { controller.showChannelSheet = true },
+        onLaunch = { controller.launchSelectedGame() },
+    )
 }
 
 @Composable
@@ -600,6 +822,10 @@ private fun XingShuMobileTopBar(
     val xs = XsPalette
     val privReady = controller.isPrivilegeReady()
     val channelName = controller.selectedChannel()?.label ?: "吉星派对"
+    val accountName = controller.boundSession?.nick?.takeIf { it.isNotBlank() }
+        ?: controller.platformUser?.let { it.displayName.ifBlank { it.username } }
+    val loggedIn = accountName != null
+
     Surface(
         color = xs.bg.copy(alpha = if (hasWallpaper) 0.86f else 1f),
         contentColor = xs.text,
@@ -611,18 +837,18 @@ private fun XingShuMobileTopBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(58.dp)
-                    .padding(horizontal = 16.dp),
+                    .height(56.dp)
+                    .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f),
                 ) {
                     XsBrandMark(
-                        size = 28.dp,
+                        size = 26.dp,
                         tint = xs.text,
                         cutoutBg = xs.bg,
                     )
@@ -630,50 +856,110 @@ private fun XingShuMobileTopBar(
                         text = "星枢",
                         style = MaterialTheme.typography.titleLarge.copy(
                             fontFamily = FontFamily.Serif,
-                            fontSize = 20.sp,
+                            fontSize = 19.sp,
                             fontWeight = FontWeight.Black,
                         ),
                         color = xs.text,
                         maxLines = 1,
                     )
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .height(16.dp)
-                            .background(xs.line),
-                    )
-                    Text(
-                        text = channelName,
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                        color = xs.text3,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Surface(
+                        onClick = { controller.showChannelSheet = true },
+                        shape = RoundedCornerShape(8.dp),
+                        color = xs.tile.copy(alpha = 0.7f),
+                        shadowElevation = 0.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = channelName,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = xs.text2,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "切换渠道",
+                                tint = xs.text3,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Surface(
-                    onClick = { controller.showConnectSheet = true },
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (privReady) xs.surface else xs.noteBg,
-                    border = BorderStroke(1.dp, if (privReady) xs.line else xs.noteLine),
-                    shadowElevation = 0.dp,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    // Compact privilege status trigger
+                    Surface(
+                        onClick = { controller.showConnectSheet = true },
+                        shape = RoundedCornerShape(9.dp),
+                        color = if (privReady) xs.surface else xs.noteBg,
+                        border = BorderStroke(1.dp, if (privReady) xs.line else xs.noteLine),
+                        shadowElevation = 0.dp,
                     ) {
-                        XsStatusSquare(ok = privReady, size = 16.dp)
-                        Text(
-                            text = controller.privilegeChipLabel(),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (privReady) xs.text else xs.noteFg,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            XsStatusSquare(ok = privReady, size = 14.dp)
+                            Text(
+                                text = controller.privilegeChipLabel(),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (privReady) xs.text2 else xs.noteFg,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+
+                    // Desktop TopBar right-side Settings gear
+                    Surface(
+                        onClick = { controller.openSubPage(SubPage.Settings) },
+                        shape = RoundedCornerShape(9.dp),
+                        color = xs.surface,
+                        border = BorderStroke(1.dp, xs.line),
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = "设置",
+                                tint = xs.text2,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+
+                    // Desktop TopBar right-side unified Account avatar pill
+                    Surface(
+                        onClick = { controller.showAccountMenu = true },
+                        shape = RoundedCornerShape(9.dp),
+                        color = if (loggedIn) xs.raised else xs.tile,
+                        contentColor = if (loggedIn) xs.onRaised else xs.tileFg,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (loggedIn) {
+                                Text(
+                                    text = accountName.take(1).uppercase(),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Black),
+                                    color = xs.yellow,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Person,
+                                    contentDescription = "账号",
+                                    tint = xs.tileFg,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -683,23 +969,376 @@ private fun XingShuMobileTopBar(
 }
 
 @Composable
-private fun ActiveScreenHost(
-    controller: AppController,
-    onSelectTab: (NavTab) -> Unit,
+private fun XingShuSubPageHeaderBar(
+    title: String,
+    hasWallpaper: Boolean,
+    includeStatusBar: Boolean,
+    onBack: () -> Unit,
 ) {
-    when (controller.activeTab) {
-        NavTab.LAUNCH -> LoaderScreen(
-            controller = controller,
-            onOpenMods = { onSelectTab(NavTab.MODS) },
-            onOpenCustomize = { onSelectTab(NavTab.CUSTOMIZE) },
+    val xs = XsPalette
+    Surface(
+        color = xs.bg.copy(alpha = if (hasWallpaper) 0.90f else 1f),
+        contentColor = xs.text,
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = if (includeStatusBar) Modifier.statusBarsPadding() else Modifier,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    onClick = onBack,
+                    shape = RoundedCornerShape(10.dp),
+                    color = xs.tile,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        XsVectorGlyph(
+                            paths = XsGlyphs.forPage("prev"),
+                            tint = xs.tileFg,
+                            size = 16.dp,
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(18.dp)
+                        .background(xs.line),
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Black,
+                    ),
+                    color = xs.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            HorizontalDivider(thickness = 1.dp, color = xs.line)
+        }
+    }
+}
+
+@Composable
+private fun ActiveScreenHost(controller: AppController) {
+    val xs = XsPalette
+    when (val sub = controller.currentSubPage) {
+        is SubPage.Settings -> SettingsScreen(controller = controller)
+        is SubPage.GameLook -> GameLookScreen(controller = controller, initialTab = sub.initialTab)
+        is SubPage.SpeedEngine -> SpeedEngineSubScreen(controller = controller)
+        is SubPage.Diagnostics -> DiagnosticsSubScreen(controller = controller)
+        is SubPage.GameAccounts -> GameAccountsSubScreen(controller = controller)
+        is SubPage.InstallRecords -> InstallRecordsSubScreen(controller = controller)
+        is SubPage.UiDebug -> UiDebugSubScreen(controller = controller)
+        is SubPage.Codex -> CodexScreen(controller = controller, book = sub.book)
+        is SubPage.WorkshopDetail -> WorkshopModDetailScreen(controller = controller, modId = sub.modId)
+        is SubPage.WebPortal -> WebPortalScreen(controller = controller, url = sub.url, isDark = xs.isDark)
+        null -> when (controller.activeTab) {
+            NavTab.HOME -> HomeScreen(
+                controller = controller,
+                onOpenMods = { subTab ->
+                    controller.modsSubTab = subTab
+                    controller.selectPrimaryTab(NavTab.MODS)
+                },
+                onOpenData = { controller.selectPrimaryTab(NavTab.DATA) },
+            )
+            NavTab.MODS -> ModsHubScreen(controller = controller)
+            NavTab.DATA -> DataScreen(controller = controller)
+            NavTab.TOOLS -> ToolsScreen(controller = controller)
+        }
+    }
+}
+
+@Composable
+private fun UnifiedAccountMenuSheetContent(
+    controller: AppController,
+    onDismiss: () -> Unit,
+) {
+    val xs = XsPalette
+    val gameSession = controller.boundSession
+    val platformUser = controller.platformUser
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 26.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text(
+            text = "星枢账号",
+            style = MaterialTheme.typography.headlineSmall.copy(
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.Black,
+            ),
+            color = xs.text,
         )
-        NavTab.MODS -> ModsScreen(
-            controller = controller,
-            onOpenWorkshop = { onSelectTab(NavTab.WORKSHOP) },
-        )
-        NavTab.WORKSHOP -> WorkshopScreen(controller = controller)
-        NavTab.CUSTOMIZE -> CustomizeScreen(controller = controller)
-        NavTab.SETTINGS -> SettingsScreen(controller = controller)
+
+        // 1. Game Cloud Account card
+        XsCard(contentPadding = PaddingValues(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(if (gameSession != null) xs.raised else xs.tile),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = gameSession?.nick?.take(1)?.uppercase() ?: "游",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black),
+                        color = if (gameSession != null) xs.yellow else xs.tileFg,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = gameSession?.nick?.ifBlank { "已登录游戏账号" } ?: "未登录游戏云端账号",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = xs.text,
+                    )
+                    Text(
+                        text = if (gameSession != null) {
+                            if (gameSession.platform.isNotBlank()) {
+                                "UID ${gameSession.uid} · 渠道 ${gameSession.platform}"
+                            } else {
+                                "UID ${gameSession.uid} · 已连接云端会话"
+                            }
+                        } else {
+                            "用于云端观战、战绩同步与 QQ 机器人绑定"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = xs.text3,
+                    )
+                }
+                if (gameSession != null) {
+                    XsTag("已连接", tone = XsTagTone.Ok)
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                XsButton(
+                    text = if (gameSession != null) "管理游戏账号" else "前往绑定/登录",
+                    onClick = {
+                        onDismiss()
+                        controller.openSubPage(SubPage.GameAccounts)
+                    },
+                    style = XsButtonStyle.Primary,
+                    compact = true,
+                    modifier = Modifier.weight(1f),
+                )
+                if (gameSession != null) {
+                    XsButton(
+                        text = "退出",
+                        onClick = { controller.logoutAccount() },
+                        style = XsButtonStyle.Quiet,
+                        compact = true,
+                    )
+                }
+            }
+        }
+
+        // 2. XingShu Platform Community Account card
+        XsCard(contentPadding = PaddingValues(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(if (platformUser != null) xs.pink else xs.tile),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = platformUser?.let { it.displayName.ifBlank { it.username }.take(1).uppercase() } ?: "工",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black),
+                        color = if (platformUser != null) xs.onPink else xs.tileFg,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = platformUser?.let { it.displayName.ifBlank { it.username } } ?: "未登录星枢工坊账号",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = xs.text,
+                    )
+                    Text(
+                        text = if (platformUser != null) {
+                            "平台 UID #${platformUser.uid} · 同步工坊点赞与投稿"
+                        } else {
+                            "可选登录：跨设备同步模组收藏、角色表情表态"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = xs.text3,
+                    )
+                }
+                if (platformUser != null) {
+                    XsTag("已登录", tone = XsTagTone.Ok)
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (platformUser != null) {
+                    XsButton(
+                        text = "退出工坊账号",
+                        onClick = { controller.platformLogout() },
+                        style = XsButtonStyle.Outline,
+                        compact = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    XsButton(
+                        text = "登录 / 注册工坊账号",
+                        onClick = {
+                            onDismiss()
+                            controller.showPlatformLoginDialog = true
+                        },
+                        style = XsButtonStyle.Outline,
+                        compact = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        // Quick jump to Settings
+        XsCard(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
+            XsHairlineRow(
+                title = "启动器设置与外观主题",
+                subtitle = "主题色、纸/夜模式、背景图、授权通道与版本检查",
+                icon = Icons.Rounded.Settings,
+                onClick = {
+                    onDismiss()
+                    controller.openSubPage(SubPage.Settings)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChannelPickerSheetContent(
+    controller: AppController,
+    onDismiss: () -> Unit,
+) {
+    val xs = XsPalette
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 26.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "选择游戏渠道",
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Black,
+                ),
+                color = xs.text,
+            )
+            XsButton(
+                text = "重新扫描",
+                onClick = { controller.scanPackagesAndInspect() },
+                enabled = !controller.busy,
+                style = XsButtonStyle.Quiet,
+                compact = true,
+            )
+        }
+
+        if (controller.channels.isEmpty()) {
+            XsNoteBanner(
+                title = "未发现已安装的《吉星派对》渠道",
+                message = "请确认已安装 TapTap / B 站 / 小米 / vivo / OPPO / 4399 / 华为渠道客户端，再点击「重新扫描」。",
+                tone = XsNoteTone.Attention,
+            )
+        } else {
+            controller.channels.forEach { ch ->
+                val selected = ch.packageName == controller.selectedPackageName
+                Surface(
+                    onClick = {
+                        controller.selectChannel(ch.packageName)
+                        onDismiss()
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (selected) xs.tile else xs.bg,
+                    border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) xs.outlineStrong else xs.line),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = ch.label,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = xs.text,
+                                )
+                                if (ch.versionName.isNotBlank()) {
+                                    XsTag("v${ch.versionName}", tone = XsTagTone.Plain)
+                                }
+                                when (ch.installState) {
+                                    "installed" -> XsTag("已装核心", tone = XsTagTone.Ok)
+                                    "upgrade" -> XsTag("可更新", tone = XsTagTone.Attention)
+                                }
+                            }
+                            Text(
+                                text = ch.packageName,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                color = xs.text3,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "当前渠道",
+                                tint = xs.pink,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -997,6 +1636,34 @@ private fun ShizukuAuthCard(controller: AppController) {
 }
 
 @Composable
+private fun NavTabIcon(tab: NavTab, selected: Boolean, tint: Color) {
+    when (tab) {
+        NavTab.HOME -> Icon(
+            imageVector = if (selected) Icons.Rounded.Home else Icons.Outlined.Home,
+            contentDescription = tab.label,
+            tint = tint,
+            modifier = Modifier.size(21.dp),
+        )
+        NavTab.MODS -> Icon(
+            imageVector = if (selected) Icons.Rounded.GridView else Icons.Outlined.GridView,
+            contentDescription = tab.label,
+            tint = tint,
+            modifier = Modifier.size(20.dp),
+        )
+        NavTab.DATA -> XsVectorGlyph(
+            paths = XsGlyphs.forPage("ranking"),
+            tint = tint,
+            size = 19.dp,
+        )
+        NavTab.TOOLS -> XsVectorGlyph(
+            paths = XsGlyphs.forPage("plugins"),
+            tint = tint,
+            size = 19.dp,
+        )
+    }
+}
+
+@Composable
 private fun XingShuTabletSideRail(
     controller: AppController,
     expanded: Boolean,
@@ -1005,8 +1672,11 @@ private fun XingShuTabletSideRail(
 ) {
     val xs = XsPalette
     val haptic = LocalHapticFeedback.current
-    val railWidth = if (expanded) 204.dp else 82.dp
+    val railWidth = if (expanded) 210.dp else 82.dp
     val privReady = controller.isPrivilegeReady()
+    val accountName = controller.boundSession?.nick?.takeIf { it.isNotBlank() }
+        ?: controller.platformUser?.let { it.displayName.ifBlank { it.username } }
+    val inSettings = controller.currentSubPage is SubPage.Settings
 
     Row(modifier = Modifier.fillMaxHeight()) {
         Surface(
@@ -1024,18 +1694,20 @@ private fun XingShuTabletSideRail(
                     .statusBarsPadding()
                     .navigationBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // Desktop Hub wordmark header
+                // Desktop Hub wordmark header (click channel to switch)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = if (expanded) Arrangement.spacedBy(10.dp) else Arrangement.Center,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { controller.showChannelSheet = true }
                         .padding(horizontal = if (expanded) 6.dp else 0.dp, vertical = 4.dp),
                 ) {
                     XsBrandMark(
-                        size = 32.dp,
+                        size = 30.dp,
                         tint = xs.text,
                         cutoutBg = xs.surface,
                     )
@@ -1045,7 +1717,7 @@ private fun XingShuTabletSideRail(
                                 text = "星枢",
                                 style = MaterialTheme.typography.titleLarge.copy(
                                     fontFamily = FontFamily.Serif,
-                                    fontSize = 21.sp,
+                                    fontSize = 20.sp,
                                     fontWeight = FontWeight.Black,
                                 ),
                                 color = xs.text,
@@ -1071,14 +1743,7 @@ private fun XingShuTabletSideRail(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     NavTab.entries.forEach { tab ->
-                        val selected = tab == controller.activeTab
-                        val icon = when (tab) {
-                            NavTab.LAUNCH -> if (selected) Icons.Rounded.PlayCircle else Icons.Outlined.PlayCircle
-                            NavTab.MODS -> if (selected) Icons.Rounded.GridView else Icons.Outlined.GridView
-                            NavTab.WORKSHOP -> if (selected) Icons.Rounded.Explore else Icons.Outlined.Explore
-                            NavTab.CUSTOMIZE -> if (selected) Icons.Rounded.AutoAwesome else Icons.Outlined.AutoAwesome
-                            NavTab.SETTINGS -> if (selected) Icons.Rounded.Tune else Icons.Outlined.Tune
-                        }
+                        val selected = controller.currentSubPage == null && tab == controller.activeTab
                         val bg = if (selected) xs.tile else Color.Transparent
                         val fg = if (selected) xs.text else xs.text3
 
@@ -1111,12 +1776,7 @@ private fun XingShuTabletSideRail(
                                     }
                                 }
                                 Box {
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = tab.label,
-                                        tint = if (selected) xs.text else xs.text3,
-                                        modifier = Modifier.size(20.dp),
-                                    )
+                                    NavTabIcon(tab = tab, selected = selected, tint = fg)
                                     if (!expanded && selected) {
                                         Box(
                                             modifier = Modifier
@@ -1153,7 +1813,88 @@ private fun XingShuTabletSideRail(
                     }
                 }
 
-                // Bottom pinned privilege tile
+                HorizontalDivider(thickness = 1.dp, color = xs.line)
+
+                // Tablet Rail Footer: Settings, Account, Privilege
+                Surface(
+                    onClick = { controller.openSubPage(SubPage.Settings) },
+                    color = if (inSettings) xs.tile else Color.Transparent,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = if (expanded) Arrangement.spacedBy(10.dp) else Arrangement.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "设置",
+                            tint = if (inSettings) xs.text else xs.text3,
+                            modifier = Modifier.size(19.dp),
+                        )
+                        if (expanded) {
+                            Text(
+                                text = "设置",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (inSettings) FontWeight.Bold else FontWeight.Medium,
+                                ),
+                                color = if (inSettings) xs.text else xs.text2,
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    onClick = { controller.showAccountMenu = true },
+                    color = xs.bg,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, xs.line),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = if (expanded) Arrangement.spacedBy(8.dp) else Arrangement.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(if (accountName != null) xs.raised else xs.tile),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (accountName != null) {
+                                Text(
+                                    text = accountName.take(1).uppercase(),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black),
+                                    color = xs.yellow,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Person,
+                                    contentDescription = "账号",
+                                    tint = xs.tileFg,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                        if (expanded) {
+                            Text(
+                                text = accountName ?: "登录账号",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = xs.text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+
                 Surface(
                     onClick = { controller.showConnectSheet = true },
                     color = if (privReady) xs.bg else xs.noteBg,
@@ -1167,7 +1908,7 @@ private fun XingShuTabletSideRail(
                         horizontalArrangement = if (expanded) Arrangement.spacedBy(8.dp) else Arrangement.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
                     ) {
                         XsStatusSquare(ok = privReady, size = 18.dp)
                         if (expanded) {
@@ -1208,7 +1949,7 @@ private fun XingShuBottomNavBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(62.dp)
+                    .height(60.dp)
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1224,13 +1965,6 @@ private fun XingShuBottomNavBar(
                         ),
                         label = "xsTabScale",
                     )
-                    val icon = when (tab) {
-                        NavTab.LAUNCH -> if (selected) Icons.Rounded.PlayCircle else Icons.Outlined.PlayCircle
-                        NavTab.MODS -> if (selected) Icons.Rounded.GridView else Icons.Outlined.GridView
-                        NavTab.WORKSHOP -> if (selected) Icons.Rounded.Explore else Icons.Outlined.Explore
-                        NavTab.CUSTOMIZE -> if (selected) Icons.Rounded.AutoAwesome else Icons.Outlined.AutoAwesome
-                        NavTab.SETTINGS -> if (selected) Icons.Rounded.Tune else Icons.Outlined.Tune
-                    }
                     val fg = if (selected) xs.text else xs.text3
                     val wash = when {
                         pressed -> xs.press
@@ -1241,7 +1975,7 @@ private fun XingShuBottomNavBar(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(54.dp)
+                            .height(52.dp)
                             .padding(horizontal = 2.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(wash)
@@ -1260,17 +1994,12 @@ private fun XingShuBottomNavBar(
                             modifier = Modifier.scale(pressScale),
                         ) {
                             Box {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = tab.label,
-                                    tint = fg,
-                                    modifier = Modifier.size(21.dp),
-                                )
+                                NavTabIcon(tab = tab, selected = selected, tint = fg)
                                 if (tab == NavTab.MODS && hasCoreUpdate) {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
-                                            .offset(x = 4.dp, y = (-2).dp),
+                                            .offset(x = 5.dp, y = (-2).dp),
                                     ) {
                                         XsDot(size = 7.dp, color = xs.yellow, borderColor = xs.onYellow)
                                     }

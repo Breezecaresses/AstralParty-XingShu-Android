@@ -53,6 +53,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +63,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -1022,8 +1025,13 @@ fun XsSearchField(
     onValueChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
+    focusOnShow: Boolean = false,
 ) {
     val xs = XsPalette
+    val focusRequester = remember { FocusRequester() }
+    if (focusOnShow) {
+        LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    }
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -1065,7 +1073,9 @@ fun XsSearchField(
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = xs.text),
                     cursorBrush = SolidColor(xs.pink),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester),
                 )
             }
             if (value.isNotEmpty()) {
@@ -1257,5 +1267,258 @@ fun workshopCategoryTagTone(category: String, categoryLabel: String): XsTagTone 
         c == "character" || l.contains("角色") || l.contains("皮肤") || l.contains("立绘") -> XsTagTone.CatSkin
         c == "audio" || l.contains("语音") || l.contains("音效") || l.contains("音乐") -> XsTagTone.CatVoice
         else -> XsTagTone.CatTool
+    }
+}
+
+/**
+ * Desktop Hub signature 12-cell pink win-rate bar (`.xs-cells`, 1:1 rounded-6dp squares).
+ */
+@Composable
+fun XsWinRateCells(
+    ratio: Float,
+    modifier: Modifier = Modifier,
+    cellCount: Int = 12,
+) {
+    val xs = XsPalette
+    val filled = (ratio.coerceIn(0f, 1f) * cellCount).roundToInt().coerceIn(0, cellCount)
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (i in 0 until cellCount) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(if (i < filled) xs.pink else xs.tile),
+            )
+        }
+    }
+}
+
+/**
+ * Desktop Hub hairline-separated index row (`.xs-rows > .xs-row`) used in Data, Tools, and Settings.
+ */
+@Composable
+fun XsHairlineRow(
+    title: String,
+    subtitle: String? = null,
+    glyphPaths: List<String>? = null,
+    icon: ImageVector? = null,
+    activeTile: Boolean = false,
+    darkTile: Boolean = false,
+    trailingText: String? = null,
+    trailingTag: String? = null,
+    trailingTagTone: XsTagTone = XsTagTone.Plain,
+    showChevron: Boolean = true,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val xs = XsPalette
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (glyphPaths != null) {
+            XsGlyphTile(
+                paths = glyphPaths,
+                size = 40.dp,
+                active = activeTile,
+                darkRaised = darkTile,
+            )
+        } else if (icon != null) {
+            XsTileIcon(
+                icon = icon,
+                size = 40.dp,
+                active = activeTile || darkTile,
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                ),
+                color = xs.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = xs.text3,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (!trailingTag.isNullOrBlank()) {
+            XsTag(text = trailingTag, tone = trailingTagTone)
+        }
+        if (!trailingText.isNullOrBlank()) {
+            Text(
+                text = trailingText,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = xs.text3,
+                maxLines = 1,
+            )
+        }
+        if (showChevron) {
+            XsVectorGlyph(
+                paths = XsGlyphs.forPage("next"),
+                tint = xs.text3.copy(alpha = 0.7f),
+                size = 14.dp,
+            )
+        }
+    }
+}
+
+/**
+ * Desktop Hub 4-group mini-cell matrix preview for Mod Presets (`.xs-preset-cells`).
+ */
+@Composable
+fun XsPresetMiniMatrix(
+    groups: List<Pair<ModCatalogMeta.Group, List<Boolean>>>,
+    modifier: Modifier = Modifier,
+) {
+    val xs = XsPalette
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        groups.forEach { (_, flags) ->
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                flags.take(12).forEach { on ->
+                    Box(
+                        modifier = Modifier
+                            .size(width = 5.dp, height = 9.dp)
+                            .clip(RoundedCornerShape(1.5.dp))
+                            .background(if (on) xs.primaryBg else xs.line),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Desktop Hub signature dark bottom launch dock (`.xs-dock`, `#221e2e` light / `#342e47` dark)
+ * pinned directly above mobile bottom nav on Home & Mods for one-hand thumb reach.
+ */
+@Composable
+fun XsBottomLaunchDock(
+    channelLabel: String,
+    channelVersion: String,
+    statusSummary: String,
+    isLaunchingOrBusy: Boolean,
+    progressFraction: Float?,
+    launchLabel: String,
+    onChangeChannel: () -> Unit,
+    onLaunch: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val xs = XsPalette
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(18.dp),
+        color = xs.dock,
+        contentColor = xs.onRaised,
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onChangeChannel)
+                        .padding(vertical = 2.dp, horizontal = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "吉星派对",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 15.sp,
+                            ),
+                            color = xs.onRaised,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = channelLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = xs.yellow,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (channelVersion.isNotBlank()) {
+                            Text(
+                                text = channelVersion,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = xs.onRaised2.copy(alpha = 0.72f),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    Text(
+                        text = statusSummary,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = xs.onRaised2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                XsButton(
+                    text = launchLabel,
+                    onClick = onLaunch,
+                    enabled = !isLaunchingOrBusy,
+                    loading = isLaunchingOrBusy,
+                    style = XsButtonStyle.Launch,
+                    compact = true,
+                    modifier = Modifier.defaultMinSize(minWidth = 108.dp, minHeight = 44.dp),
+                )
+            }
+
+            if (isLaunchingOrBusy || progressFraction != null) {
+                XsStepProgressBar(
+                    progress = progressFraction,
+                    totalSteps = 20,
+                    onDark = true,
+                )
+            }
+        }
     }
 }

@@ -47,6 +47,12 @@ class MainActivity : ComponentActivity() {
         if (uri != null) controller.importLobbyBgMediaUri(uri, isVideo = true)
     }
 
+    private val pickCardArtImage = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) controller.importCardArtImageUri(uri)
+    }
+
     private val pickCustomFontFile = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -78,6 +84,9 @@ class MainActivity : ComponentActivity() {
             }
             onPickLobbyBgVideoRequest = {
                 pickLobbyBgVideo.launch(arrayOf("video/*", "application/octet-stream", "*/*"))
+            }
+            onPickCardArtImageRequest = {
+                pickCardArtImage.launch(arrayOf("image/*"))
             }
             onPickCustomFontRequest = {
                 pickCustomFontFile.launch(arrayOf("font/*", "application/x-font-ttf", "application/octet-stream", "*/*"))

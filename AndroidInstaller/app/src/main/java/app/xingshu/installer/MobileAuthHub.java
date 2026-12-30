@@ -337,7 +337,7 @@ final class MobileAuthHub {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("request_id", requestId);
         body.put("code_verifier", verifier);
-        HttpReply reply = requestJsonWithRetry("POST", "/auth/device/poll", body, null, null, null, null, 20000, 1);
+        HttpReply reply = requestJsonWithRetry("POST", "/auth/device/poll", body, null, null, null, null, 5000, 6000, 1);
         if (reply.code != 200) {
             throw new IOException(extractError(reply, "查询授权状态失败"));
         }
@@ -358,22 +358,90 @@ final class MobileAuthHub {
         return new PollOutcome(status, null, error);
     }
 
-    static String fetchAccountSummary(String bearerToken) throws Exception {
-        HttpReply reply = requestJsonWithRetry("GET", "/account/data", null, null, null, null, bearerToken, 20000, 1);
+    static final class AccountSnapshot {
+        final String summary;
+        final String nick;
+        final int level;
+        final int totalMatches;
+        final int wins;
+        final String observedAtLocal;
+
+        AccountSnapshot(String summary, String nick, int level, int totalMatches, int wins, String observedAtLocal) {
+            this.summary = summary == null ? "" : summary;
+            this.nick = nick == null ? "" : nick;
+            this.level = level;
+            this.totalMatches = totalMatches;
+            this.wins = wins;
+            this.observedAtLocal = observedAtLocal == null ? "" : observedAtLocal;
+        }
+    }
+
+    static String formatObservedAtLocal(String isoRaw) {
+        if (isoRaw == null || isoRaw.trim().isEmpty()) return "";
+        String clean = isoRaw.trim();
+        try {
+            java.time.OffsetDateTime odt = java.time.OffsetDateTime.parse(clean);
+            java.time.ZonedDateTime local = odt.atZoneSameInstant(java.time.ZoneId.systemDefault());
+            return java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").format(local);
+        } catch (Throwable ignored) {
+            int t = clean.indexOf('T');
+            if (t > 0 && clean.length() >= t + 6) {
+                return clean.substring(0, t) + " " + clean.substring(t + 1, t + 6);
+            }
+            return clean;
+        }
+    }
+
+    static AccountSnapshot fetchAccountSnapshot(String bearerToken) throws Exception {
+        HttpReply reply = requestJsonWithRetry("GET", "/account/data", null, null, null, null, bearerToken, 15000, 1);
         if (reply.code == 401) throw new IOException("UNAUTHORIZED");
         if (reply.code != 200) throw new IOException(extractError(reply, "读取云端资料失败"));
         Map<String, Object> account = MiniJson.objectField(reply.body, "account");
         Map<String, Object> snapshot = MiniJson.objectField(account, "snapshot");
         String name = MiniJson.stringField(snapshot, "name");
-        long level = MiniJson.longField(snapshot, "level", 0);
-        String observedAt = MiniJson.stringField(account, "observedAt");
+        int level = (int) MiniJson.longField(snapshot, "level", 0);
+        String observedAtRaw = MiniJson.stringField(account, "observedAt");
+        String observedLocal = formatObservedAtLocal(observedAtRaw);
         Object rawMatches = snapshot == null ? null : snapshot.get("matches");
-        int matchesCount = rawMatches instanceof List<?> ? ((List<?>) rawMatches).size() : 0;
+        int matchesListCount = rawMatches instanceof List<?> ? ((List<?>) rawMatches).size() : 0;
+
+        int totalMatches = 0;
+        int wins = 0;
+        Map<String, Object> career = MiniJson.objectField(snapshot, "career");
+        if (career != null) {
+            totalMatches = (int) MiniJson.longField(career, "matches",
+                MiniJson.longField(career, "totalMatches", MiniJson.longField(career, "total", 0)));
+            wins = (int) MiniJson.longField(career, "wins", MiniJson.longField(career, "win", 0));
+        }
+        if (totalMatches <= 0 && rawMatches instanceof List<?>) {
+            List<?> ml = (List<?>) rawMatches;
+            int counted = 0;
+            int won = 0;
+            for (Object item : ml) {
+                if (!(item instanceof Map<?, ?>)) continue;
+                @SuppressWarnings("unchecked")
+                Map<String, Object> row = (Map<String, Object>) item;
+                counted++;
+                int rank = (int) MiniJson.longField(row, "rank", 0);
+                if (rank == 1 || MiniJson.boolField(row, "win", false)) won++;
+            }
+            if (counted > 0) {
+                totalMatches = counted;
+                wins = won;
+            }
+        }
+        int shownMatches = Math.max(matchesListCount, totalMatches);
+
         StringBuilder sb = new StringBuilder();
         if (!name.isEmpty()) sb.append(name).append(" · Lv.").append(level);
-        if (matchesCount > 0) sb.append(sb.length() > 0 ? " · " : "").append("已存战绩 ").append(matchesCount).append(" 场");
-        if (!observedAt.isEmpty()) sb.append(sb.length() > 0 ? "\n" : "").append("最近云端同步：").append(observedAt);
-        return sb.length() > 0 ? sb.toString() : "已连接云端会话（进游戏大厅或发 趴数据 可刷新）";
+        if (shownMatches > 0) sb.append(sb.length() > 0 ? " · " : "").append("已存战绩 ").append(shownMatches).append(" 场");
+        if (!observedLocal.isEmpty()) sb.append(sb.length() > 0 ? "\n" : "").append("最近同步：").append(observedLocal);
+        String summary = sb.length() > 0 ? sb.toString() : "已连接云端会话（进游戏大厅或发 趴数据 可刷新）";
+        return new AccountSnapshot(summary, name, level, totalMatches, wins, observedLocal);
+    }
+
+    static String fetchAccountSummary(String bearerToken) throws Exception {
+        return fetchAccountSnapshot(bearerToken).summary;
     }
 
     static final class RoomActionResult {
@@ -501,10 +569,15 @@ final class MobileAuthHub {
 
     private static HttpReply requestJsonWithRetry(String method, String path, Map<String, Object> jsonBody, String reqOrigin,
             String cookie, String csrf, String bearer, int readTimeoutMs, int maxRetries) throws Exception {
+        return requestJsonWithRetry(method, path, jsonBody, reqOrigin, cookie, csrf, bearer, 15000, readTimeoutMs, maxRetries);
+    }
+
+    private static HttpReply requestJsonWithRetry(String method, String path, Map<String, Object> jsonBody, String reqOrigin,
+            String cookie, String csrf, String bearer, int connectTimeoutMs, int readTimeoutMs, int maxRetries) throws Exception {
         IOException last = null;
         for (int attempt = 0; attempt <= maxRetries; attempt++) {
             try {
-                return requestJson(method, path, jsonBody, reqOrigin, cookie, csrf, bearer, readTimeoutMs);
+                return requestJson(method, path, jsonBody, reqOrigin, cookie, csrf, bearer, connectTimeoutMs, readTimeoutMs);
             } catch (IOException err) {
                 last = err;
                 if (attempt >= maxRetries) break;
@@ -521,13 +594,18 @@ final class MobileAuthHub {
 
     private static HttpReply requestJson(String method, String path, Map<String, Object> jsonBody, String reqOrigin,
             String cookie, String csrf, String bearer, int readTimeoutMs) throws Exception {
+        return requestJson(method, path, jsonBody, reqOrigin, cookie, csrf, bearer, 15000, readTimeoutMs);
+    }
+
+    private static HttpReply requestJson(String method, String path, Map<String, Object> jsonBody, String reqOrigin,
+            String cookie, String csrf, String bearer, int connectTimeoutMs, int readTimeoutMs) throws Exception {
         URL url = new URL(ORIGIN + path);
         if (!"https".equals(url.getProtocol()) || !isOfficialAuthHost(url.getHost())) {
             throw new IOException("拒绝访问非官方授权节点");
         }
         HttpsURLConnection conn = (HttpsURLConnection) url.openConnection();
         conn.setInstanceFollowRedirects(false);
-        conn.setConnectTimeout(15000);
+        conn.setConnectTimeout(connectTimeoutMs);
         conn.setReadTimeout(readTimeoutMs);
         conn.setRequestMethod(method);
         conn.setDoOutput("POST".equals(method));

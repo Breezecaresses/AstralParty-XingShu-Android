@@ -91,11 +91,15 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-internal fun WorkshopScreen(controller: AppController) {
+internal fun WorkshopScreen(
+    controller: AppController,
+    embedded: Boolean = false,
+) {
     val xs = XsPalette
     val context = LocalContext.current
     val cacheDir = remember(context) { PayloadDownloadManager.cacheDir(context) }
     var searchQuery by remember { mutableStateOf("") }
+    var sortMode by remember { mutableStateOf("popular") }
     val kindFilter = controller.workshopKindFilter
     val isTablet = LocalConfiguration.current.screenWidthDp >= 600
 
@@ -115,9 +119,9 @@ internal fun WorkshopScreen(controller: AppController) {
         allMods.count { controller.hasWorkshopModUpdate(it) }
     }
 
-    val filteredMods = remember(allMods, installedSnapshot, searchQuery, kindFilter) {
+    val filteredMods = remember(allMods, installedSnapshot, searchQuery, kindFilter, sortMode) {
         val q = searchQuery.trim().lowercase()
-        allMods.filter { mod ->
+        val matched = allMods.filter { mod ->
             val kindOk = when (kindFilter) {
                 "updatable" -> controller.hasWorkshopModUpdate(mod)
                 "android" -> mod.androidInstallable
@@ -135,6 +139,10 @@ internal fun WorkshopScreen(controller: AppController) {
                 mod.categoryLabel.lowercase().contains(q) ||
                 mod.platformLabel.lowercase().contains(q)
             kindOk && queryOk
+        }
+        when (sortMode) {
+            "android_first" -> matched.sortedWith(compareByDescending<AndroidWorkshopClient.WorkshopMod> { it.androidInstallable }.thenByDescending { it.downloads })
+            else -> matched.sortedByDescending { it.downloads }
         }
     }
 
@@ -159,29 +167,74 @@ internal fun WorkshopScreen(controller: AppController) {
             .padding(horizontal = if (isTablet) 28.dp else 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item {
-            Spacer(modifier = Modifier.height(if (isTablet) 16.dp else 12.dp))
-            XsPageHeader(
-                title = "模组工坊",
-                subtitle = buildString {
-                    append("共 ${allMods.size} 项（手机可直装 $installableCount 项）")
-                    if (controller.workshopLastSyncTime.isNotEmpty()) {
-                        append(" · 同步于 ${controller.workshopLastSyncTime}")
+        if (!embedded) {
+            item {
+                Spacer(modifier = Modifier.height(if (isTablet) 16.dp else 12.dp))
+                XsPageHeader(
+                    title = "模组工坊",
+                    subtitle = buildString {
+                        append("共 ${allMods.size} 项（手机可直装 $installableCount 项）")
+                        if (controller.workshopLastSyncTime.isNotEmpty()) {
+                            append(" · 同步于 ${controller.workshopLastSyncTime}")
+                        }
+                    },
+                    trailing = {
+                        IconButton(
+                            onClick = { controller.refreshWorkshopAsync(userInitiated = true) },
+                            enabled = !controller.workshopLoading,
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "刷新工坊", tint = xs.text2)
+                        }
+                    },
+                )
+            }
+        } else {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = buildString {
+                            append("共 ${allMods.size} 项 · 手机可直装 $installableCount 项")
+                            if (controller.workshopLastSyncTime.isNotEmpty()) append(" · ${controller.workshopLastSyncTime}")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = xs.text3,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            onClick = { sortMode = if (sortMode == "popular") "android_first" else "popular" },
+                            shape = RoundedCornerShape(8.dp),
+                            color = xs.tile,
+                        ) {
+                            Text(
+                                text = if (sortMode == "popular") "按热门" else "手机优先",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = xs.tileFg,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { controller.refreshWorkshopAsync(userInitiated = true) },
+                            enabled = !controller.workshopLoading,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "刷新工坊", tint = xs.text2, modifier = Modifier.size(18.dp))
+                        }
                     }
-                },
-                trailing = {
-                    IconButton(
-                        onClick = { controller.refreshWorkshopAsync(userInitiated = true) },
-                        enabled = !controller.workshopLoading,
-                    ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新工坊", tint = xs.text2)
-                    }
-                },
-            )
+                }
+            }
         }
 
-        // Platform Account Status Bar (Desktop Hub square avatar + concise meta)
-        item {
+        // Platform Account Status Bar (only in standalone mode; in unified Hub shell account lives in top bar)
+        if (!embedded) item {
             val pUser = controller.platformUser
             XsCard(
                 cornerRadius = 16.dp,
@@ -355,8 +408,8 @@ internal fun WorkshopScreen(controller: AppController) {
         item { Spacer(modifier = Modifier.height(16.dp)) }
     }
 
-    // Detail Dialog
-    val detailMod = controller.workshopDetailMod
+    // Detail Dialog (legacy standalone only; embedded Hub mode pushes full-screen SubPage.WorkshopDetail)
+    val detailMod = if (!embedded) controller.workshopDetailMod else null
     if (detailMod != null) {
         val detailInstalled = controller.findInstalledWorkshopMod(detailMod)
         val detailIsInstalled = detailInstalled != null ||
@@ -534,8 +587,8 @@ internal fun WorkshopScreen(controller: AppController) {
         }
     }
 
-    // Install / Update Confirmation Dialog
-    val promptMod = controller.pendingWorkshopPromptMod
+    // Install / Update Confirmation Dialog (when embedded, hosted globally by XingShuMobileApp)
+    val promptMod = if (!embedded) controller.pendingWorkshopPromptMod else null
     if (promptMod != null) {
         val promptInstalled = controller.findInstalledWorkshopMod(promptMod)
         val promptHasUpdate = controller.hasWorkshopModUpdate(promptMod)
@@ -600,8 +653,8 @@ internal fun WorkshopScreen(controller: AppController) {
         }
     }
 
-    // Emote Picker Bottom Sheet
-    val pickerMod = controller.emotePickerMod
+    // Emote Picker Bottom Sheet (when embedded, hosted globally by XingShuMobileApp)
+    val pickerMod = if (!embedded) controller.emotePickerMod else null
     if (pickerMod != null) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
@@ -627,7 +680,7 @@ internal fun WorkshopScreen(controller: AppController) {
     }
 
     // XingShu Platform Account Login / Register Dialog
-    if (controller.showPlatformLoginDialog) {
+    if (!embedded && controller.showPlatformLoginDialog) {
         PlatformLoginDialog(controller = controller)
     }
 }
@@ -640,7 +693,7 @@ internal fun WorkshopScreen(controller: AppController) {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EmoteReactionBar(
+internal fun EmoteReactionBar(
     mod: AndroidWorkshopClient.WorkshopMod,
     controller: AppController,
 ) {
@@ -807,7 +860,7 @@ private fun EmoteReactionBar(
 }
 
 @Composable
-private fun EmotePickerSheetContent(
+internal fun EmotePickerSheetContent(
     mod: AndroidWorkshopClient.WorkshopMod,
     controller: AppController,
     onPick: (String, String) -> Unit,
@@ -937,7 +990,7 @@ private fun EmotePickerSheetContent(
 }
 
 @Composable
-private fun PlatformLoginDialog(controller: AppController) {
+internal fun PlatformLoginDialog(controller: AppController) {
     val xs = XsPalette
     var modeTab by remember { mutableStateOf(0) }
     var username by remember { mutableStateOf("") }
@@ -1175,7 +1228,10 @@ private fun WorkshopModCard(
 
     XsCard(
         modifier = modifier,
-        onClick = { controller.workshopDetailMod = mod },
+        onClick = {
+            controller.workshopDetailMod = mod
+            controller.openSubPage(SubPage.WorkshopDetail(mod.id))
+        },
         cornerRadius = 20.dp,
         contentPadding = PaddingValues(14.dp),
     ) {

@@ -191,7 +191,7 @@ private fun PrivilegeRequiredBanner(controller: AppController, actionText: Strin
 }
 
 @Composable
-private fun LobbyBgSection(controller: AppController) {
+internal fun LobbyBgSection(controller: AppController) {
     val xs = XsPalette
     val isTablet = LocalConfiguration.current.screenWidthDp >= 600
     val cfg = controller.lobbyBgConfig
@@ -674,9 +674,10 @@ private fun ModPackBridgeSection(
             )
         }
         XsButton(
-            text = "前往「模组 · 本地与外部」管理与卸载",
+            text = "前往「模组」管理与卸载",
             onClick = {
-                controller.modsSubTab = "local"
+                controller.clearSubPages()
+                controller.modsSubTab = "official"
                 controller.activeTab = NavTab.MODS
             },
             style = XsButtonStyle.Quiet,
@@ -687,7 +688,7 @@ private fun ModPackBridgeSection(
 }
 
 @Composable
-private fun FontsDebugSection(controller: AppController) {
+internal fun FontsDebugSection(controller: AppController) {
     val xs = XsPalette
     val tuning = controller.customizeTuning
     var fontFamilyInput by remember(tuning.selectedFontFamily) { mutableStateOf(tuning.selectedFontFamily.orEmpty()) }
@@ -837,7 +838,7 @@ private fun FontsDebugSection(controller: AppController) {
 }
 
 @Composable
-private fun HomeUiDebugSection(controller: AppController) {
+internal fun HomeUiDebugSection(controller: AppController) {
     val xs = XsPalette
     val tuning = controller.customizeTuning
     val hd = tuning.homeUiDebug
@@ -943,7 +944,7 @@ private fun HomeUiDebugSection(controller: AppController) {
 }
 
 @Composable
-private fun AppearanceSection(controller: AppController) {
+internal fun AppearanceSection(controller: AppController) {
     val xs = XsPalette
     var hexInput by remember(controller.customThemeHex) { mutableStateOf(controller.customThemeHex) }
     val tfColors = OutlinedTextFieldDefaults.colors(
@@ -1138,6 +1139,14 @@ private fun AppearanceSection(controller: AppController) {
             )
 
             if (controller.wallpaperBitmap != null) {
+                SliderSettingRow(
+                    label = "背景图模糊程度",
+                    valueText = "${controller.wallpaperBlur.roundToInt()}%",
+                    value = controller.wallpaperBlur,
+                    range = 0f..100f,
+                    onValueChange = { controller.updateWallpaperBlur(it) },
+                    onValueChangeFinished = { },
+                )
                 SliderSettingRow(
                     label = "背景图透出强度",
                     valueText = "${(controller.wallpaperAlpha * 100).roundToInt()}%",

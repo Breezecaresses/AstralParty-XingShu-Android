@@ -59,14 +59,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.regex.Pattern
 import javax.net.ssl.HttpsURLConnection
 
-enum class NavTab(val label: String) {
-    LAUNCH("启动"),
-    MODS("模组"),
-    WORKSHOP("工坊"),
-    CUSTOMIZE("自定义"),
-    SETTINGS("设置"),
-}
-
 data class ChannelEntry(
     val packageName: String,
     val label: String,
@@ -207,8 +199,14 @@ internal class AppController(private val activity: Activity) {
     private val thumbCache = object : LruCache<String, ImageBitmap>(24) {}
     private val thumbPending = mutableSetOf<String>()
 
-    var activeTab by mutableStateOf(NavTab.LAUNCH)
+    var activeTab by mutableStateOf(NavTab.HOME)
+    val subPages = mutableStateListOf<SubPage>()
+    val currentSubPage: SubPage?
+        get() = subPages.lastOrNull()
+    var showAccountMenu by mutableStateOf(false)
+    var showChannelSheet by mutableStateOf(false)
     var snackbarMessage by mutableStateOf<String?>(null)
+    var snackbarAction by mutableStateOf<SnackbarAction?>(null)
 
     // Transport & privilege state
     var useRoot by mutableStateOf(false)
@@ -324,12 +322,18 @@ internal class AppController(private val activity: Activity) {
     private val emoteMemCache = object : LruCache<String, ImageBitmap>(120) {}
     private val emotePending = mutableSetOf<String>()
 
+    // Mod Presets (Desktop Hub 1:1 port)
+    val modPresets = mutableStateListOf<ModPreset>()
+    var activePresetId by mutableStateOf<String?>(null)
+    var modSearchQuery by mutableStateOf("")
+
     // Appearance & Game Customize state
     var themeId by mutableStateOf(ThemePalette.DEFAULT_THEME_ID)
     var customThemeHex by mutableStateOf(ThemePalette.DEFAULT_CUSTOM_HEX)
     var brightnessMode by mutableStateOf(ThemeBrightnessMode.SYSTEM)
     var wallpaperBitmap by mutableStateOf<ImageBitmap?>(null)
     var wallpaperAlpha by mutableFloatStateOf(0.28f)
+    var wallpaperBlur by mutableFloatStateOf(24f)
     var customizeSection by mutableStateOf("lobbybg")
     var customizeLoading by mutableStateOf(false)
     var customizeBusy by mutableStateOf(false)
@@ -338,9 +342,21 @@ internal class AppController(private val activity: Activity) {
     var lobbyBgConfig by mutableStateOf(LobbyBgConfigState())
     val lobbyBgFiles = mutableStateListOf<LobbyBgMediaEntry>()
     val lobbyBgPreviews = mutableStateMapOf<String, ImageBitmap>()
+    var cardArtDir by mutableStateOf("")
+    var cardArtConfig by mutableStateOf(CardArtPolicy.ConfigState())
+    val cardArtFiles = mutableStateListOf<CardArtPolicy.MediaFile>()
+    val cardArtPreviews = mutableStateMapOf<String, ImageBitmap>()
+    private var pendingCardArtBindKey: String? = null
     var customizeTuning by mutableStateOf(CustomizeTuningState())
     val customFontFiles = mutableStateListOf<CustomFontFileEntry>()
     var fontsDir by mutableStateOf("")
+
+    // Data, Codex & Hot Heroes (Desktop Hub Data tab)
+    val codexBundle: CodexBundle by lazy { CodexCatalog.load(appContext) }
+    val hotHeroes = mutableStateListOf<HotHeroItem>()
+    var hotHeroesLoading by mutableStateOf(false)
+    var careerStats by mutableStateOf(CareerStatsSummary())
+    @Volatile private var lastHotHeroesFetchMs: Long = 0L
 
     // Auth / Cloud session
     var boundSession by mutableStateOf<MobileAuthHub.BoundAccount?>(null)
@@ -357,6 +373,13 @@ internal class AppController(private val activity: Activity) {
     var packetCaptureStatusText by mutableStateOf("")
     var packetCaptureInspectedCount by mutableIntStateOf(0)
     @Volatile private var webPollCancelled = false
+    @Volatile private var appInForeground = true
+    private val webPollGeneration = AtomicInteger(0)
+    private val webPollWakeLock = Object()
+    private val pendingModuleToggles = LinkedHashMap<String, Boolean>()
+    private val pendingModuleRollback = LinkedHashMap<String, String?>()
+    private var pendingModuleFlushRunnable: Runnable? = null
+    private var moduleFlushInFlight = false
 
     // Updates
     var previewUpdates by mutableStateOf(false)
@@ -373,6 +396,7 @@ internal class AppController(private val activity: Activity) {
     var onPickWallpaperRequest: (() -> Unit)? = null
     var onPickLobbyBgImageRequest: (() -> Unit)? = null
     var onPickLobbyBgVideoRequest: (() -> Unit)? = null
+    var onPickCardArtImageRequest: (() -> Unit)? = null
     var onPickCustomFontRequest: (() -> Unit)? = null
     var onExportLogRequest: ((String) -> Unit)? = null
     var onRequestVpnConsent: ((Intent) -> Unit)? = null
@@ -484,6 +508,12 @@ internal class AppController(private val activity: Activity) {
             prefs.getString("brightnessMode", if (prefs.getBoolean("customThemeDark", false)) "dark" else "system")
         )
         wallpaperAlpha = prefs.getFloat("wallpaperAlpha", 0.28f).coerceIn(0.08f, 0.72f)
+        wallpaperBlur = prefs.getFloat("wallpaperBlur", 24f).coerceIn(0f, 100f)
+        modPresets.clear()
+        modPresets.addAll(ModPresetStore.parseJson(prefs.getString(ModPresetStore.PREF_KEY_PRESETS, null)))
+        activePresetId = prefs.getString(ModPresetStore.PREF_KEY_ACTIVE_ID, null)?.takeIf { id ->
+            modPresets.any { it.id == id }
+        }
         connectionPortInput = prefs.getString("connectionPort", "") ?: ""
         previewUpdates = prefs.getBoolean("previewUpdates", false)
 
@@ -567,14 +597,17 @@ internal class AppController(private val activity: Activity) {
     }
 
     fun onStart() {
+        appInForeground = true
         startMdnsDiscovery()
     }
 
     fun onStop() {
+        appInForeground = false
         stopMdnsDiscovery()
     }
 
     fun onResume() {
+        appInForeground = true
         syncPacketCaptureStateFromStore()
         refreshRootEnvironment()
         refreshShizukuEnvironment()
@@ -593,9 +626,12 @@ internal class AppController(private val activity: Activity) {
             prefs.edit().putBoolean("waitingInstallPermission", false).apply()
             requestInstallPendingUpdateApk()
         }
-        resumePendingWebAuthIfNeeded()
-        if (activeTab == NavTab.WORKSHOP) {
+        resumePendingWebAuthIfNeeded(forceImmediateForegroundPoll = true)
+        if (activeTab == NavTab.MODS && modsSubTab == "workshop") {
             refreshWorkshopIfStale(10_000L)
+        }
+        if (activeTab == NavTab.DATA) {
+            refreshHotHeroesIfStale()
         }
         if (isPrivilegeReady() && !speedEngineBusy) {
             refreshSpeedEngineStatusAsync()
@@ -701,19 +737,52 @@ internal class AppController(private val activity: Activity) {
             inspectSelectedAsync()
             refreshInstalledModsAsync()
             refreshSpeedEngineStatusAsync()
-            if (activeTab == NavTab.CUSTOMIZE) {
+            if (currentSubPage is SubPage.GameLook || currentSubPage is SubPage.UiDebug) {
                 refreshCustomizeStateAsync()
             }
         }
     }
 
-    fun toast(msg: String) {
+    fun selectPrimaryTab(tab: NavTab) {
+        subPages.clear()
+        activeTab = tab
+        if (tab == NavTab.MODS && modsSubTab == "workshop") {
+            refreshWorkshopIfStale(5_000L)
+        } else if (tab == NavTab.DATA) {
+            refreshHotHeroesIfStale()
+        }
+    }
+
+    fun openSubPage(page: SubPage) {
+        if (subPages.lastOrNull() == page) return
+        subPages.add(page)
+        when (page) {
+            is SubPage.GameLook, is SubPage.UiDebug -> refreshCustomizeStateAsync()
+            is SubPage.SpeedEngine -> if (isPrivilegeReady()) refreshSpeedEngineStatusAsync()
+            is SubPage.Diagnostics -> refreshCacheBytes()
+            else -> Unit
+        }
+    }
+
+    fun popSubPage(): Boolean {
+        if (subPages.isEmpty()) return false
+        subPages.removeAt(subPages.lastIndex)
+        return true
+    }
+
+    fun clearSubPages() {
+        subPages.clear()
+    }
+
+    fun toast(msg: String, action: SnackbarAction? = null) {
         snackbarMessage = msg
+        snackbarAction = action
         appendLog(msg)
     }
 
     fun consumeSnackbar() {
         snackbarMessage = null
+        snackbarAction = null
     }
 
     fun appendLog(msg: String) {
@@ -969,6 +1038,24 @@ internal class AppController(private val activity: Activity) {
     }
 
     fun launchSelectedGame() {
+        // Flush and await any pending optimistic module toggles before launching so the game
+        // never starts with stale switches (and cancel launch if a write fails).
+        if (pendingModuleToggles.isNotEmpty() || moduleFlushInFlight) {
+            pendingModuleFlushRunnable?.let { mainHandler.removeCallbacks(it) }
+            pendingModuleFlushRunnable = null
+            flushPendingModuleToggles(onComplete = { ok ->
+                if (ok) {
+                    launchSelectedGameImmediate()
+                } else {
+                    toast("有模组开关未写入成功，已取消启动游戏。")
+                }
+            })
+            return
+        }
+        launchSelectedGameImmediate()
+    }
+
+    private fun launchSelectedGameImmediate() {
         val pkg = selectedChannel()?.packageName ?: selectedPackageName
         val session = boundSession
         try {
@@ -1749,42 +1836,219 @@ internal class AppController(private val activity: Activity) {
             toggleNativeAntiCensor(enable)
             return
         }
-        if (!OfficialModulesCatalog.isSafeId(id) || busy || batchModsBusy) return
+        if (!OfficialModulesCatalog.isSafeId(id) || busy) return
         if (!isPrivilegeReady()) {
             showConnectSheet = true
             toast("请先连接 Root、无线调试或 Shizuku，再启停功能模组。")
             return
         }
+        // Optimistic 0ms UI flip + 140ms coalesced batch flush for instant feel
+        if (!pendingModuleRollback.containsKey(id)) {
+            pendingModuleRollback[id] = officialModuleStates[id]
+        }
+        officialModuleStates[id] = if (enable) "enabled" else "disabled"
+        activeModuleCount = officialModules.count { officialModuleStates[it.id] == "enabled" }
+        pendingModuleToggles[id] = enable
+
+        pendingModuleFlushRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable { flushPendingModuleToggles() }
+        pendingModuleFlushRunnable = r
+        mainHandler.postDelayed(r, 140L)
+    }
+
+    private val pendingFlushCallbacks = ArrayList<(Boolean) -> Unit>()
+
+    private fun flushPendingModuleToggles(onComplete: ((Boolean) -> Unit)? = null) {
+        if (onComplete != null) pendingFlushCallbacks.add(onComplete)
+        pendingModuleFlushRunnable = null
+        if (disposed) {
+            drainFlushCallbacks(false)
+            return
+        }
+        if (moduleFlushInFlight) return
+        if (pendingModuleToggles.isEmpty()) {
+            drainFlushCallbacks(true)
+            return
+        }
+        if (!isPrivilegeReady()) {
+            // Roll back optimistic state if privilege disconnected mid-debounce
+            for ((id, prev) in pendingModuleRollback) {
+                if (prev == null) officialModuleStates.remove(id) else officialModuleStates[id] = prev
+            }
+            pendingModuleToggles.clear()
+            pendingModuleRollback.clear()
+            activeModuleCount = officialModules.count { officialModuleStates[it.id] == "enabled" }
+            drainFlushCallbacks(false)
+            return
+        }
+
         val pkg = selectedPackageName
-        val wasActive = officialModuleStates[id] == "enabled"
+        val batch = LinkedHashMap(pendingModuleToggles)
+        val rollback = LinkedHashMap(pendingModuleRollback)
+        pendingModuleToggles.clear()
+        pendingModuleRollback.clear()
+
+        val toEnable = batch.filterValues { it }.keys.toList()
+        val toDisable = batch.filterValues { !it }.keys.toList()
+        val newlyActivated = toEnable.filter { rollback[it] != "enabled" }
+        moduleFlushInFlight = true
+
+        worker.execute {
+            try {
+                var lastParsed: Map<String, Any?>? = null
+                var errorMsg: String? = null
+                if (toEnable.isNotEmpty()) {
+                    val csv = OfficialModulesCatalog.toSafeCsv(toEnable)
+                    if (csv.isNotEmpty()) {
+                        val respJson = withPrivilegeBlocking(
+                            { it.setOfficialModules(pkg, csv, true, false) },
+                            { it.setOfficialModules(pkg, csv, true, false) },
+                            { it.setOfficialModules(pkg, csv, true, false) },
+                        )
+                        val parsed = MiniJson.parseObject(respJson)
+                        if (parsed["ok"] == true) {
+                            lastParsed = parsed
+                        } else {
+                            errorMsg = MiniJson.stringField(parsed, "error").ifEmpty { "开启模组失败" }
+                        }
+                    }
+                }
+                if (errorMsg == null && toDisable.isNotEmpty()) {
+                    val csv = OfficialModulesCatalog.toSafeCsv(toDisable)
+                    if (csv.isNotEmpty()) {
+                        val respJson = withPrivilegeBlocking(
+                            { it.setOfficialModules(pkg, csv, false, false) },
+                            { it.setOfficialModules(pkg, csv, false, false) },
+                            { it.setOfficialModules(pkg, csv, false, false) },
+                        )
+                        val parsed = MiniJson.parseObject(respJson)
+                        if (parsed["ok"] == true) {
+                            lastParsed = parsed
+                        } else {
+                            errorMsg = MiniJson.stringField(parsed, "error").ifEmpty { "关闭模组失败" }
+                        }
+                    }
+                }
+                if (errorMsg == null && newlyActivated.isNotEmpty()) {
+                    reportOfficialModulesCountAsync(newlyActivated)
+                }
+                val finalParsed = lastParsed
+                val finalError = errorMsg
+                activity.runOnUiThread {
+                    moduleFlushInFlight = false
+                    if (disposed) {
+                        drainFlushCallbacks(false)
+                        return@runOnUiThread
+                    }
+                    val ok = finalError == null && finalParsed != null
+                    if (ok) {
+                        val preserveNative = finalParsed!!["nativeAntiCensorUnchanged"] == true
+                        applyOfficialModulesMap(
+                            raw = finalParsed["officialModules"],
+                            preserveNativeAntiCensor = preserveNative,
+                            keepPendingOverrides = true,
+                        )
+                    } else {
+                        for ((id, prev) in rollback) {
+                            if (pendingModuleToggles.containsKey(id)) continue
+                            if (prev == null) officialModuleStates.remove(id) else officialModuleStates[id] = prev
+                        }
+                        activeModuleCount = officialModules.count { officialModuleStates[it.id] == "enabled" }
+                        toast(finalError ?: "切换模组失败")
+                    }
+                    if (pendingModuleToggles.isNotEmpty()) {
+                        flushPendingModuleToggles()
+                    } else {
+                        drainFlushCallbacks(ok)
+                    }
+                }
+            } catch (e: Exception) {
+                activity.runOnUiThread {
+                    moduleFlushInFlight = false
+                    if (disposed) {
+                        drainFlushCallbacks(false)
+                        return@runOnUiThread
+                    }
+                    for ((id, prev) in rollback) {
+                        if (pendingModuleToggles.containsKey(id)) continue
+                        if (prev == null) officialModuleStates.remove(id) else officialModuleStates[id] = prev
+                    }
+                    activeModuleCount = officialModules.count { officialModuleStates[it.id] == "enabled" }
+                    toast("切换失败：${e.message}")
+                    if (pendingModuleToggles.isNotEmpty()) {
+                        flushPendingModuleToggles()
+                    } else {
+                        drainFlushCallbacks(false)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun drainFlushCallbacks(ok: Boolean) {
+        if (pendingFlushCallbacks.isEmpty()) return
+        val copy = ArrayList(pendingFlushCallbacks)
+        pendingFlushCallbacks.clear()
+        copy.forEach { it(ok) }
+    }
+
+    private fun applyModuleRestorePlan(plan: ModuleRestorePlan) {
+        if (plan.isEmpty || busy || batchModsBusy || !isPrivilegeReady()) return
+        val pkg = selectedPackageName
         batchModsBusy = true
         worker.execute {
             try {
-                val respJson = withPrivilegeBlocking(
-                    { it.setOfficialModules(pkg, id, enable, false) },
-                    { it.setOfficialModules(pkg, id, enable, false) },
-                    { it.setOfficialModules(pkg, id, enable, false) },
-                )
-                val parsed = MiniJson.parseObject(respJson)
-                if (parsed["ok"] == true && enable && !wasActive) {
-                    reportOfficialModulesCountAsync(listOf(id))
+                var lastParsed: Map<String, Any?>? = null
+                var preserveNative = true
+                val enableModular = plan.enable.filter { it != OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID }
+                val disableModular = plan.disable.filter { it != OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID }
+                if (enableModular.isNotEmpty()) {
+                    val csv = OfficialModulesCatalog.toSafeCsv(enableModular)
+                    val resp = withPrivilegeBlocking(
+                        { it.setOfficialModules(pkg, csv, true, false) },
+                        { it.setOfficialModules(pkg, csv, true, false) },
+                        { it.setOfficialModules(pkg, csv, true, false) },
+                    )
+                    lastParsed = MiniJson.parseObject(resp)
+                    preserveNative = lastParsed["nativeAntiCensorUnchanged"] == true
                 }
+                if (disableModular.isNotEmpty()) {
+                    val csv = OfficialModulesCatalog.toSafeCsv(disableModular)
+                    val resp = withPrivilegeBlocking(
+                        { it.setOfficialModules(pkg, csv, false, false) },
+                        { it.setOfficialModules(pkg, csv, false, false) },
+                        { it.setOfficialModules(pkg, csv, false, false) },
+                    )
+                    lastParsed = MiniJson.parseObject(resp)
+                    preserveNative = lastParsed["nativeAntiCensorUnchanged"] == true
+                }
+                val wantAnti = when {
+                    plan.enable.contains(OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID) -> true
+                    plan.disable.contains(OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID) -> false
+                    else -> null
+                }
+                if (wantAnti != null) {
+                    val resp = withPrivilegeBlocking(
+                        { it.setOfficialModules(pkg, InstallerEngine.NATIVE_ANTI_CENSOR_ID, wantAnti, false) },
+                        { it.setOfficialModules(pkg, InstallerEngine.NATIVE_ANTI_CENSOR_ID, wantAnti, false) },
+                        { it.setOfficialModules(pkg, InstallerEngine.NATIVE_ANTI_CENSOR_ID, wantAnti, false) },
+                    )
+                    lastParsed = MiniJson.parseObject(resp)
+                    preserveNative = false
+                }
+                val finalParsed = lastParsed
+                val finalPreserve = preserveNative
                 activity.runOnUiThread {
                     batchModsBusy = false
-                    if (disposed) return@runOnUiThread
-                    if (parsed["ok"] == true) {
-                        applyOfficialModulesMap(parsed["officialModules"])
-                        activeModuleCount = MiniJson.longField(parsed, "activeModuleCount", activeModuleCount.toLong()).toInt()
-                        val modName = officialModules.firstOrNull { it.id == id }?.name ?: id
-                        toast(if (enable) "已开启「$modName」" else "已关闭「$modName」")
-                    } else {
-                        toast(MiniJson.stringField(parsed, "error").ifEmpty { "切换模组失败" })
+                    if (!disposed && finalParsed != null && finalParsed["ok"] == true) {
+                        applyOfficialModulesMap(finalParsed["officialModules"], preserveNativeAntiCensor = finalPreserve)
+                        toast("已撤销刚才的批量模组更改")
                     }
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
                     batchModsBusy = false
-                    toast("切换失败：${e.message}")
+                    toast("撤销失败：${e.message}")
                 }
             }
         }
@@ -1844,14 +2108,19 @@ internal class AppController(private val activity: Activity) {
                     if (disposed) return@runOnUiThread
                     applyScannedPackages(scanJson)
                     if (parsed["ok"] == true) {
-                        applyOfficialModulesMap(parsed["officialModules"])
-                        activeModuleCount = MiniJson.longField(parsed, "activeModuleCount", activeModuleCount.toLong()).toInt()
+                        applyOfficialModulesMap(
+                            raw = parsed["officialModules"],
+                            preserveNativeAntiCensor = parsed["nativeAntiCensorUnchanged"] == true,
+                        )
+                        val restorePlan = ModuleReading.restorePlan(beforeActiveIds, currentEnabledOfficialIds())
+                        val undoAction = if (!restorePlan.isEmpty) SnackbarAction("撤销") { applyModuleRestorePlan(restorePlan) } else null
                         toast(
                             if (coreInstalledNow) {
                                 "已一键安装「星枢官方插件 Mod」并启用全部 ${targetModules.size} 项官方模组！"
                             } else {
                                 "已一键安装并启用全部 ${targetModules.size} 项官方模组！"
-                            }
+                            },
+                            action = undoAction,
                         )
                     } else {
                         toast(MiniJson.stringField(parsed, "error").ifEmpty { "一键安装未完成" })
@@ -1875,6 +2144,7 @@ internal class AppController(private val activity: Activity) {
             return
         }
         val pkg = selectedPackageName
+        val beforeActiveIds = currentEnabledOfficialIds()
         batchModsBusy = true
         worker.execute {
             try {
@@ -1889,7 +2159,9 @@ internal class AppController(private val activity: Activity) {
                     if (disposed) return@runOnUiThread
                     if (parsed["ok"] == true) {
                         applyOfficialModulesMap(parsed["officialModules"])
-                        toast("已卸载全部星枢官方功能模组（含历史残留模块）；如需还原纯净原版可点击上方卸载核心插件。")
+                        val restorePlan = ModuleReading.restorePlan(beforeActiveIds, currentEnabledOfficialIds())
+                        val undoAction = if (!restorePlan.isEmpty) SnackbarAction("撤销") { applyModuleRestorePlan(restorePlan) } else null
+                        toast("已停用全部星枢官方功能模组（如需还原纯净原版可点击菜单还原核心）。", action = undoAction)
                     } else {
                         toast(MiniJson.stringField(parsed, "error").ifEmpty { "卸载未完成" })
                     }
@@ -1925,7 +2197,10 @@ internal class AppController(private val activity: Activity) {
                     if (disposed) return@runOnUiThread
                     if (parsed["ok"] == true) {
                         val cleared = MiniJson.longField(parsed, "changedCount", 0L)
-                        applyOfficialModulesMap(parsed["officialModules"])
+                        applyOfficialModulesMap(
+                            raw = parsed["officialModules"],
+                            preserveNativeAntiCensor = parsed["nativeAntiCensorUnchanged"] == true,
+                        )
                         toast(if (cleared > 0L) "已清理 $cleared 个旧版残留功能模块" else "未发现可清理的旧版残留模块")
                     } else {
                         toast(MiniJson.stringField(parsed, "error").ifEmpty { "清理残留未完成" })
@@ -2275,14 +2550,18 @@ internal class AppController(private val activity: Activity) {
 
     fun openWorkshopCategory(filterKey: String) {
         workshopKindFilter = filterKey
-        activeTab = NavTab.WORKSHOP
+        subPages.clear()
+        activeTab = NavTab.MODS
+        modsSubTab = "workshop"
         refreshWorkshopIfStale(5_000L)
     }
 
     fun openWorkshopModByDeepLink(modRef: String) {
         val clean = modRef.trim()
         if (!AndroidWorkshopClient.isSafeModId(clean)) return
-        activeTab = NavTab.WORKSHOP
+        subPages.clear()
+        activeTab = NavTab.MODS
+        modsSubTab = "workshop"
         val lower = clean.lowercase(Locale.ROOT)
         val officialPrefixed = if (lower.startsWith("xingshu.launcher.")) lower else "xingshu.launcher.$lower"
         val strippedOfficial = if (lower.startsWith("xingshu.launcher.")) lower.removePrefix("xingshu.launcher.") else lower
@@ -2293,6 +2572,7 @@ internal class AppController(private val activity: Activity) {
         }
         if (localHit != null) {
             workshopDetailMod = localHit
+            openSubPage(SubPage.WorkshopDetail(localHit.id))
             toast("已从星枢工坊定位「${localHit.name}」，请核对后确认安装。")
             return
         }
@@ -2307,6 +2587,7 @@ internal class AppController(private val activity: Activity) {
                             workshopMods.add(0, fetched)
                         }
                         workshopDetailMod = fetched
+                        openSubPage(SubPage.WorkshopDetail(fetched.id))
                         toast("已定位模组「${fetched.name}」，请核对后确认安装。")
                     } else {
                         toast("未在星枢工坊找到模组「$clean」")
@@ -2877,6 +3158,12 @@ internal class AppController(private val activity: Activity) {
         prefs.edit().putFloat("wallpaperAlpha", clamped).apply()
     }
 
+    fun updateWallpaperBlur(blur: Float) {
+        val clamped = blur.coerceIn(0f, 100f)
+        wallpaperBlur = clamped
+        prefs.edit().putFloat("wallpaperBlur", clamped).apply()
+    }
+
     fun requestPickWallpaper() {
         onPickWallpaperRequest?.invoke()
     }
@@ -2973,12 +3260,14 @@ internal class AppController(private val activity: Activity) {
             try {
                 val bgJson = executeCustomizeOpBlocking(pkg, "lobbybg_state", "{}")
                 val tuningJson = executeCustomizeOpBlocking(pkg, "tuning_get", "{}")
+                val cardArtJson = executeCustomizeOpBlocking(pkg, "cardart_state", "{}")
                 activity.runOnUiThread {
                     if (disposed) return@runOnUiThread
                     customizeLoading = false
                     applyLobbyBgStateJson(bgJson)
                     applyCustomizeTuningJson(tuningJson)
-                    if (userInitiated) toast("已刷新游戏自定义配置与素材列表。")
+                    applyCardArtStateJson(cardArtJson)
+                    if (userInitiated) toast("已刷新游戏外观与自定义配置。")
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
@@ -3838,7 +4127,9 @@ internal class AppController(private val activity: Activity) {
             if (modRef != null) {
                 openWorkshopModByDeepLink(modRef)
             } else {
-                activeTab = NavTab.WORKSHOP
+                subPages.clear()
+                activeTab = NavTab.MODS
+                modsSubTab = "workshop"
                 refreshWorkshopIfStale(5_000L)
             }
             return
@@ -3852,14 +4143,16 @@ internal class AppController(private val activity: Activity) {
             if (!uidParam.isNullOrBlank()) {
                 toast("已从游戏内跳转（UID $uidParam），可完成账号云端同步。")
             }
-            activeTab = NavTab.SETTINGS
+            activeTab = NavTab.TOOLS
+            openSubPage(SubPage.GameAccounts)
             return
         }
         try {
             val handoff = AssistantLoginLink.parse(uri.toString(), intent.getStringExtra("handoff"))
             pendingQqHandoff = handoff
             pendingQqRequester = "正在读取 QQ 请求信息…"
-            activeTab = NavTab.SETTINGS
+            activeTab = NavTab.TOOLS
+            openSubPage(SubPage.GameAccounts)
             authWorker.execute {
                 val requester = try {
                     MobileAuthHub.qqHandoffRequester(handoff)
@@ -3893,7 +4186,7 @@ internal class AppController(private val activity: Activity) {
                     authStatusText = "已打开官方授权页面，请在浏览器中完成登录并回到本应用。"
                     openExternalBrowser(start.loginUrl)
                 }
-                pollWebLoginLoop(start.requestId, start.verifier)
+                launchWebLoginPollThread(start.requestId, start.verifier)
             } catch (e: Exception) {
                 activity.runOnUiThread {
                     authBusy = false
@@ -3903,38 +4196,70 @@ internal class AppController(private val activity: Activity) {
         }
     }
 
-    private fun resumePendingWebAuthIfNeeded() {
-        if (authBusy) return
+    private fun resumePendingWebAuthIfNeeded(forceImmediateForegroundPoll: Boolean = false) {
         val pending = MobileAuthHub.loadPendingWebLogin(prefs, System.currentTimeMillis()) ?: return
+        if (authBusy && !forceImmediateForegroundPoll) return
         authBusy = true
         webPollCancelled = false
-        authStatusText = "正在恢复浏览器授权状态查询…"
-        authWorker.execute {
-            pollWebLoginLoop(pending.requestId, pending.verifier)
+        if (authStatusText.isBlank() || !authStatusText.contains("授权")) {
+            authStatusText = "正在同步浏览器授权结果…"
+        }
+        // Always spin up a fresh foreground poll generation onResume so any stalled background socket
+        // is immediately bypassed and returning from the browser completes in < 0.4s.
+        launchWebLoginPollThread(pending.requestId, pending.verifier)
+    }
+
+    private fun launchWebLoginPollThread(requestId: String, verifier: String) {
+        val gen = webPollGeneration.incrementAndGet()
+        synchronized(webPollWakeLock) {
+            webPollWakeLock.notifyAll()
+        }
+        Thread({
+            pollWebLoginLoop(requestId, verifier, gen)
+        }, "xingshu-web-auth-poll-$gen").apply {
+            isDaemon = true
+            start()
         }
     }
 
-    private fun pollWebLoginLoop(requestId: String, verifier: String) {
+    private fun pollWebLoginLoop(requestId: String, verifier: String, gen: Int) {
         try {
-            val deadline = SystemClock.elapsedRealtime() + 180_000L
-            while (SystemClock.elapsedRealtime() < deadline && !disposed && !webPollCancelled) {
+            val deadline = SystemClock.elapsedRealtime() + 240_000L
+            while (SystemClock.elapsedRealtime() < deadline && !disposed && !webPollCancelled && webPollGeneration.get() == gen) {
+                if (!appInForeground) {
+                    // Wait quietly while user is in external browser; onResume() wakes immediately.
+                    synchronized(webPollWakeLock) {
+                        if (!appInForeground && !disposed && !webPollCancelled && webPollGeneration.get() == gen) {
+                            try { webPollWakeLock.wait(2500L) } catch (_: InterruptedException) { }
+                        }
+                    }
+                    if (!appInForeground || disposed || webPollCancelled || webPollGeneration.get() != gen) {
+                        continue
+                    }
+                }
                 val poll = try {
                     MobileAuthHub.pollDeviceLogin(requestId, verifier)
                 } catch (_: IOException) {
-                    Thread.sleep(1600)
+                    synchronized(webPollWakeLock) {
+                        if (!disposed && !webPollCancelled && webPollGeneration.get() == gen) {
+                            try { webPollWakeLock.wait(900L) } catch (_: InterruptedException) { }
+                        }
+                    }
                     continue
                 }
+                if (webPollGeneration.get() != gen || disposed || webPollCancelled) return
                 if ("succeeded" == poll.status && poll.account != null) {
                     MobileAuthHub.clearPendingWebLogin(prefs)
                     MobileAuthHub.saveSession(prefs, poll.account)
-                    val sum = try { MobileAuthHub.fetchAccountSummary(poll.account.token) } catch (_: Exception) { "" }
                     activity.runOnUiThread {
                         if (disposed) return@runOnUiThread
                         authBusy = false
                         webLoginUrl = ""
                         boundSession = poll.account
-                        cloudSummary = sum
                         authStatusText = "已登录星枢账号：${poll.account.nick}（UID ${poll.account.uid}）"
+                        toast("已同步登录：${poll.account.nick} (UID ${poll.account.uid})")
+                        // Fetch cloud profile & career stats asynchronously without delaying login UI!
+                        refreshCloudAccountAsync()
                     }
                     return
                 }
@@ -3942,22 +4267,36 @@ internal class AppController(private val activity: Activity) {
                     MobileAuthHub.clearPendingWebLogin(prefs)
                     throw IOException(poll.error.ifEmpty { "登录未完成或已过期" })
                 }
-                Thread.sleep(1600)
+                synchronized(webPollWakeLock) {
+                    if (!disposed && !webPollCancelled && webPollGeneration.get() == gen) {
+                        try { webPollWakeLock.wait(650L) } catch (_: InterruptedException) { }
+                    }
+                }
             }
-            activity.runOnUiThread {
-                authBusy = false
-                if (webPollCancelled) authStatusText = "已取消网页登录。"
+            if (webPollGeneration.get() == gen) {
+                activity.runOnUiThread {
+                    if (disposed || webPollGeneration.get() != gen) return@runOnUiThread
+                    authBusy = false
+                    if (webPollCancelled) authStatusText = "已取消网页登录。"
+                }
             }
         } catch (e: Exception) {
-            activity.runOnUiThread {
-                authBusy = false
-                authStatusText = "网页登录未完成：${e.message}"
+            if (webPollGeneration.get() == gen) {
+                activity.runOnUiThread {
+                    if (disposed || webPollGeneration.get() != gen) return@runOnUiThread
+                    authBusy = false
+                    authStatusText = "网页登录未完成：${e.message}"
+                }
             }
         }
     }
 
     fun cancelWebLogin() {
         webPollCancelled = true
+        webPollGeneration.incrementAndGet()
+        synchronized(webPollWakeLock) {
+            webPollWakeLock.notifyAll()
+        }
         authBusy = false
         webLoginUrl = ""
         MobileAuthHub.clearPendingWebLogin(prefs)
@@ -3968,9 +4307,18 @@ internal class AppController(private val activity: Activity) {
         val current = boundSession ?: return
         authWorker.execute {
             try {
-                val sum = MobileAuthHub.fetchAccountSummary(current.token)
+                val snap = MobileAuthHub.fetchAccountSnapshot(current.token)
                 activity.runOnUiThread {
-                    if (!disposed) cloudSummary = sum
+                    if (!disposed) {
+                        cloudSummary = snap.summary
+                        careerStats = CareerStatsSummary(
+                            nick = snap.nick.ifBlank { current.nick },
+                            level = snap.level,
+                            totalMatches = snap.totalMatches,
+                            wins = snap.wins,
+                            observedAt = snap.observedAtLocal,
+                        )
+                    }
                 }
             } catch (e: Exception) {
                 if ("UNAUTHORIZED" == e.message) {
@@ -3979,6 +4327,7 @@ internal class AppController(private val activity: Activity) {
                         if (!disposed) {
                             boundSession = null
                             cloudSummary = ""
+                            careerStats = CareerStatsSummary()
                             authStatusText = "星枢登录状态已过期，请重新登录。"
                         }
                     }
@@ -4197,7 +4546,7 @@ internal class AppController(private val activity: Activity) {
         authWorker.execute {
             try {
                 val start = MobileAuthHub.startChannelHubLogin(devId, tok)
-                pollWebLoginLoop(start.requestId, start.verifier)
+                launchWebLoginPollThread(start.requestId, start.verifier)
             } catch (e: Exception) {
                 activity.runOnUiThread {
                     authBusy = false
@@ -4618,11 +4967,23 @@ internal class AppController(private val activity: Activity) {
         }
     }
 
-    private fun applyOfficialModulesMap(raw: Any?) {
+    private fun applyOfficialModulesMap(
+        raw: Any?,
+        preserveNativeAntiCensor: Boolean = false,
+        keepPendingOverrides: Boolean = false,
+    ) {
+        val prevNative = nativeAntiCensorEnabled
         officialModuleStates.clear()
         legacyModuleIds.clear()
         val map = raw as? Map<*, *> ?: run {
-            activeModuleCount = 0
+            if (preserveNativeAntiCensor && prevNative) {
+                officialModuleStates[OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID] = "enabled"
+                nativeAntiCensorEnabled = true
+                activeModuleCount = 1
+            } else {
+                nativeAntiCensorEnabled = false
+                activeModuleCount = 0
+            }
             return
         }
         val legacySeen = linkedSetOf<String>()
@@ -4637,7 +4998,477 @@ internal class AppController(private val activity: Activity) {
             }
         }
         legacyModuleIds.addAll(legacySeen.sorted())
-        nativeAntiCensorEnabled = officialModuleStates[OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID] == "enabled"
+        if (preserveNativeAntiCensor) {
+            if (prevNative) {
+                officialModuleStates[OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID] = "enabled"
+            } else {
+                officialModuleStates.remove(OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID)
+            }
+            nativeAntiCensorEnabled = prevNative
+        } else {
+            nativeAntiCensorEnabled = officialModuleStates[OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID] == "enabled"
+        }
+        if (keepPendingOverrides && pendingModuleToggles.isNotEmpty()) {
+            for ((pendingId, wantOn) in pendingModuleToggles) {
+                officialModuleStates[pendingId] = if (wantOn) "enabled" else "disabled"
+            }
+        }
         activeModuleCount = officialModules.count { officialModuleStates[it.id] == "enabled" }
+    }
+
+    // ---- Mod Presets (Desktop Hub 1:1 port) ----
+
+    fun currentEnabledOfficialIds(): Set<String> {
+        val out = LinkedHashSet<String>()
+        for (mod in officialModules) {
+            val enabled = if (mod.id == OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID) {
+                nativeAntiCensorEnabled
+            } else {
+                officialModuleStates[mod.id] == "enabled"
+            }
+            if (enabled) out.add(ModCatalogMeta.slug(mod.id))
+        }
+        return out
+    }
+
+    fun activeModPreset(): ModPreset? = activePresetId?.let { id -> modPresets.firstOrNull { it.id == id } }
+
+    fun activePresetDriftCount(): Int {
+        val preset = activeModPreset() ?: return 0
+        val known = officialModules.map { ModCatalogMeta.slug(it.id) }.toSet()
+        return ModPresetStore.driftCount(preset, currentEnabledOfficialIds(), known)
+    }
+
+    private fun persistModPresets() {
+        prefs.edit()
+            .putString(ModPresetStore.PREF_KEY_PRESETS, ModPresetStore.toJson(modPresets.toList()))
+            .putString(ModPresetStore.PREF_KEY_ACTIVE_ID, activePresetId)
+            .apply()
+    }
+
+    fun saveNewModPreset(name: String) {
+        val preset = ModPresetStore.create(name, currentEnabledOfficialIds())
+        modPresets.add(0, preset)
+        activePresetId = preset.id
+        persistModPresets()
+        toast("已保存模组方案「${preset.name}」（${preset.enabledIds.size} 项启用）")
+    }
+
+    fun overwriteActiveModPreset() {
+        val current = activeModPreset() ?: return
+        val idx = modPresets.indexOfFirst { it.id == current.id }
+        if (idx < 0) return
+        val updated = current.copy(
+            enabledIds = currentEnabledOfficialIds().toSortedSet(),
+            updatedAt = System.currentTimeMillis(),
+        )
+        modPresets[idx] = updated
+        persistModPresets()
+        toast("已更新方案「${updated.name}」")
+    }
+
+    fun renameModPreset(id: String, newName: String) {
+        val clean = newName.trim().take(24)
+        if (clean.isEmpty()) return
+        val idx = modPresets.indexOfFirst { it.id == id }
+        if (idx < 0) return
+        modPresets[idx] = modPresets[idx].copy(name = clean, updatedAt = System.currentTimeMillis())
+        persistModPresets()
+        toast("已重命名为「$clean」")
+    }
+
+    fun deleteModPreset(id: String) {
+        val removed = modPresets.firstOrNull { it.id == id } ?: return
+        modPresets.removeAll { it.id == id }
+        if (activePresetId == id) activePresetId = null
+        persistModPresets()
+        toast("已删除方案「${removed.name}」")
+    }
+
+    fun applyModPreset(preset: ModPreset) {
+        if (!isPrivilegeReady()) {
+            showConnectSheet = true
+            toast("请先连接授权通道，再切换模组方案。")
+            return
+        }
+        if (batchModsBusy || modTaskBusy) return
+        val pkg = selectedPackageName
+        val allModular = officialModules
+            .map { ModCatalogMeta.slug(it.id) }
+            .filter { it != OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID }
+        val toEnable = allModular.filter { preset.enabledIds.contains(it) && officialModuleStates[it] != "enabled" }
+        val toDisable = allModular.filter { !preset.enabledIds.contains(it) && officialModuleStates[it] == "enabled" }
+        val wantAntiCensor = preset.enabledIds.contains(OfficialModulesCatalog.NATIVE_ANTI_CENSOR_ID)
+        val antiCensorDiffers = wantAntiCensor != nativeAntiCensorEnabled
+
+        batchModsBusy = true
+        activePresetId = preset.id
+        persistModPresets()
+        worker.execute {
+            try {
+                var lastParsed: Map<String, Any?>? = null
+                var preserveNative = true
+                if (toEnable.isNotEmpty()) {
+                    val csv = OfficialModulesCatalog.toSafeCsv(toEnable)
+                    val resp = withPrivilegeBlocking(
+                        { it.setOfficialModules(pkg, csv, true, false) },
+                        { it.setOfficialModules(pkg, csv, true, false) },
+                        { it.setOfficialModules(pkg, csv, true, false) },
+                    )
+                    lastParsed = MiniJson.parseObject(resp)
+                    preserveNative = lastParsed["nativeAntiCensorUnchanged"] == true
+                }
+                if (toDisable.isNotEmpty()) {
+                    val csv = OfficialModulesCatalog.toSafeCsv(toDisable)
+                    val resp = withPrivilegeBlocking(
+                        { it.setOfficialModules(pkg, csv, false, false) },
+                        { it.setOfficialModules(pkg, csv, false, false) },
+                        { it.setOfficialModules(pkg, csv, false, false) },
+                    )
+                    lastParsed = MiniJson.parseObject(resp)
+                    preserveNative = lastParsed["nativeAntiCensorUnchanged"] == true
+                }
+                if (antiCensorDiffers) {
+                    val resp = withPrivilegeBlocking(
+                        { it.setOfficialModules(pkg, InstallerEngine.NATIVE_ANTI_CENSOR_ID, wantAntiCensor, false) },
+                        { it.setOfficialModules(pkg, InstallerEngine.NATIVE_ANTI_CENSOR_ID, wantAntiCensor, false) },
+                        { it.setOfficialModules(pkg, InstallerEngine.NATIVE_ANTI_CENSOR_ID, wantAntiCensor, false) },
+                    )
+                    lastParsed = MiniJson.parseObject(resp)
+                    preserveNative = false
+                }
+                val finalParsed = lastParsed
+                val finalPreserve = preserveNative
+                activity.runOnUiThread {
+                    if (disposed) return@runOnUiThread
+                    batchModsBusy = false
+                    if (finalParsed != null && finalParsed["ok"] == true) {
+                        applyOfficialModulesMap(
+                            raw = finalParsed["officialModules"],
+                            preserveNativeAntiCensor = finalPreserve,
+                        )
+                    }
+                    toast("已应用方案「${preset.name}」")
+                }
+            } catch (e: Exception) {
+                activity.runOnUiThread {
+                    if (disposed) return@runOnUiThread
+                    batchModsBusy = false
+                    toast("应用模组方案失败：${e.message}")
+                }
+            }
+        }
+    }
+
+    // ---- Custom Card Art (xingshu/custom_cards/xingshu_card_art.json) ----
+
+    fun requestPickCardArtImage(bindToCardKey: String? = null) {
+        if (!isPrivilegeReady()) {
+            showConnectSheet = true
+            toast("请先连接授权通道，再导入自定义手牌图片。")
+            return
+        }
+        pendingCardArtBindKey = bindToCardKey
+        onPickCardArtImageRequest?.invoke()
+    }
+
+    fun importCardArtImageUri(uri: Uri) {
+        val bindKey = pendingCardArtBindKey
+        pendingCardArtBindKey = null
+        if (!isPrivilegeReady()) {
+            showConnectSheet = true
+            toast("请先连接授权通道，再导入自定义手牌图片。")
+            return
+        }
+        if (customizeBusy) {
+            toast("正在处理其他外观任务，请稍候。")
+            return
+        }
+        val pkg = selectedPackageName
+        customizeBusy = true
+        customizeProgressText = "正在导入自定义手牌图片…"
+        worker.execute {
+            var tempFile: File? = null
+            try {
+                val rawName = resolveDisplayName(uri) ?: "card_${System.currentTimeMillis()}.png"
+                val fallback = if (rawName.lowercase(Locale.ROOT).endsWith(".jpg") || rawName.lowercase(Locale.ROOT).endsWith(".jpeg")) {
+                    "card_${System.currentTimeMillis()}.jpg"
+                } else {
+                    "card_${System.currentTimeMillis()}.png"
+                }
+                val safeName = sanitizeLocalImportFileName(rawName, fallback)
+                val cacheRoot = File(appContext.cacheDir, "customize_stage").apply { mkdirs() }
+                tempFile = File(cacheRoot, "import_cardart_${System.currentTimeMillis()}.bin")
+                copyUriToFile(uri, tempFile, 24L * 1024L * 1024L)
+                val previewBmp = decodeBoundedBitmap(tempFile, 320)
+                val importJson = executeCustomizeImportBlocking(pkg, "cardart", safeName, tempFile)
+                val parsed = MiniJson.parseObject(importJson)
+                val err = MiniJson.stringField(parsed, "error")
+                if (err.isNotEmpty()) throw IOException(err)
+
+                val importedName = MiniJson.stringField(parsed, "fileName").ifEmpty { safeName }
+                if (previewBmp != null) {
+                    saveCachedCardArtPreview(importedName, tempFile)
+                }
+                val stateJson = if (!bindKey.isNullOrBlank()) {
+                    val nextChoices = CardArtPolicy.setCustom(cardArtConfig.choices, bindKey, importedName)
+                    val nextCfg = cardArtConfig.copy(enabled = true, choices = nextChoices)
+                    executeCustomizeOpBlocking(pkg, "cardart_save", cardArtConfigToJson(nextCfg))
+                } else {
+                    executeCustomizeOpBlocking(pkg, "cardart_state", "{}")
+                }
+                activity.runOnUiThread {
+                    if (disposed) return@runOnUiThread
+                    customizeBusy = false
+                    customizeProgressText = ""
+                    if (previewBmp != null) cardArtPreviews[importedName] = previewBmp
+                    val stateErr = applyCardArtStateJson(stateJson)
+                    if (stateErr != null) {
+                        toast(stateErr)
+                    } else if (!bindKey.isNullOrBlank()) {
+                        toast("已导入并替换手牌：$importedName")
+                    } else {
+                        toast("已添加手牌素材：$importedName")
+                    }
+                }
+            } catch (e: Exception) {
+                activity.runOnUiThread {
+                    if (disposed) return@runOnUiThread
+                    customizeBusy = false
+                    customizeProgressText = ""
+                    toast("导入手牌图片失败：${e.message}")
+                }
+            } finally {
+                tempFile?.delete()
+            }
+        }
+    }
+
+    fun saveCardArtConfig(next: CardArtPolicy.ConfigState, successToast: String? = null) {
+        cardArtConfig = next
+        if (!isPrivilegeReady()) {
+            showConnectSheet = true
+            toast("请先连接授权通道，才能保存自定义手牌配置。")
+            return
+        }
+        if (customizeBusy) return
+        val pkg = selectedPackageName
+        val payload = cardArtConfigToJson(next)
+        customizeBusy = true
+        worker.execute {
+            try {
+                val resp = executeCustomizeOpBlocking(pkg, "cardart_save", payload)
+                activity.runOnUiThread {
+                    if (disposed) return@runOnUiThread
+                    customizeBusy = false
+                    val err = applyCardArtStateJson(resp)
+                    if (err != null) toast(err) else if (successToast != null) toast(successToast)
+                }
+            } catch (e: Exception) {
+                activity.runOnUiThread {
+                    if (disposed) return@runOnUiThread
+                    customizeBusy = false
+                    toast("保存自定义手牌配置失败：${e.message}")
+                }
+            }
+        }
+    }
+
+    fun deleteCardArtFile(fileName: String) {
+        if (!isPrivilegeReady()) {
+            showConnectSheet = true
+            toast("请先连接授权通道，再删除手牌素材。")
+            return
+        }
+        if (customizeBusy) return
+        val pkg = selectedPackageName
+        customizeBusy = true
+        worker.execute {
+            try {
+                val delResp = executeCustomizeOpBlocking(pkg, "cardart_delete", JSONObject().put("fileName", fileName).toString())
+                val cleanedChoices = CardArtPolicy.removeFileReferences(cardArtConfig.choices, fileName)
+                val finalResp = if (cleanedChoices != cardArtConfig.choices) {
+                    executeCustomizeOpBlocking(pkg, "cardart_save", cardArtConfigToJson(cardArtConfig.copy(choices = cleanedChoices)))
+                } else {
+                    delResp
+                }
+                File(File(appContext.cacheDir, "cardart_thumbs"), fileName).delete()
+                activity.runOnUiThread {
+                    if (disposed) return@runOnUiThread
+                    customizeBusy = false
+                    cardArtPreviews.remove(fileName)
+                    val err = applyCardArtStateJson(finalResp)
+                    if (err != null) toast(err) else toast("已删除手牌素材：$fileName")
+                }
+            } catch (e: Exception) {
+                activity.runOnUiThread {
+                    if (disposed) return@runOnUiThread
+                    customizeBusy = false
+                    toast("删除手牌素材失败：${e.message}")
+                }
+            }
+        }
+    }
+
+    fun autoBindCardArtFiles() {
+        val names = cardArtFiles.map { it.name }
+        if (names.isEmpty()) {
+            toast("请先添加手牌图片素材，再执行自动匹配。")
+            return
+        }
+        val (nextChoices, matched) = CardArtPolicy.autoBind(cardArtConfig.choices, names, codexBundle.cards)
+        if (matched <= 0) {
+            toast("未找到与牌名或编号一致的素材文件名。")
+            return
+        }
+        saveCardArtConfig(cardArtConfig.copy(enabled = true, choices = nextChoices), "已自动匹配 $matched 张手牌。")
+    }
+
+    private fun cardArtConfigToJson(cfg: CardArtPolicy.ConfigState): String =
+        JSONObject()
+            .put("enabled", cfg.enabled)
+            .put("cropMode", cfg.cropMode)
+            .put("choices", cfg.choices)
+            .toString()
+
+    private fun applyCardArtStateJson(json: String): String? {
+        return try {
+            val root = MiniJson.parseObject(json)
+            val err = MiniJson.stringField(root, "error")
+            if (err.isNotEmpty()) return err
+            cardArtDir = MiniJson.stringField(root, "cardArtDir")
+            val cfg = MiniJson.objectField(root, "config")
+            if (cfg != null) {
+                cardArtConfig = CardArtPolicy.ConfigState(
+                    enabled = MiniJson.boolField(cfg, "enabled", true),
+                    cropMode = MiniJson.longField(cfg, "cropMode", 0L).toInt().coerceIn(0, 1),
+                    choices = MiniJson.stringField(cfg, "choices"),
+                )
+            }
+            val parsedFiles = mutableListOf<CardArtPolicy.MediaFile>()
+            val rawFiles = root["files"] as? List<*>
+            rawFiles?.forEach { item ->
+                @Suppress("UNCHECKED_CAST")
+                val m = item as? Map<String, Any?> ?: return@forEach
+                val name = MiniJson.stringField(m, "name")
+                if (name.isNotEmpty()) {
+                    parsedFiles.add(
+                        CardArtPolicy.MediaFile(
+                            name = name,
+                            sizeBytes = MiniJson.longField(m, "sizeBytes", 0L),
+                            modifiedAt = MiniJson.longField(m, "modifiedAt", 0L),
+                        )
+                    )
+                }
+            }
+            cardArtFiles.clear()
+            cardArtFiles.addAll(parsedFiles)
+            loadCachedCardArtPreviewsAsync(parsedFiles.map { it.name })
+            null
+        } catch (e: Exception) {
+            e.message ?: "解析自定义手牌配置失败"
+        }
+    }
+
+    private fun saveCachedCardArtPreview(fileName: String, srcFile: File) {
+        runCatching {
+            val dir = File(appContext.cacheDir, "cardart_thumbs").apply { mkdirs() }
+            val dst = File(dir, fileName)
+            FileInputStream(srcFile).use { i -> FileOutputStream(dst).use { o -> i.copyTo(o) } }
+        }
+    }
+
+    private fun loadCachedCardArtPreviewsAsync(names: List<String>) {
+        if (names.isEmpty()) return
+        thumbWorker.execute {
+            val dir = File(appContext.cacheDir, "cardart_thumbs")
+            if (!dir.isDirectory) return@execute
+            for (name in names) {
+                if (disposed || cardArtPreviews.containsKey(name)) continue
+                val f = File(dir, name)
+                if (!f.isFile) continue
+                val bmp = decodeBoundedBitmap(f, 280) ?: continue
+                activity.runOnUiThread {
+                    if (!disposed) cardArtPreviews[name] = bmp
+                }
+            }
+        }
+    }
+
+    // ---- Data Tab: Hot Heroes 7-Day Feed ----
+
+    fun refreshHotHeroesIfStale(maxAgeMs: Long = 120_000L) {
+        if (hotHeroesLoading) return
+        if (hotHeroes.isNotEmpty() && SystemClock.elapsedRealtime() - lastHotHeroesFetchMs < maxAgeMs) return
+        hotHeroesLoading = true
+        workshopWorker.execute {
+            try {
+                val url = java.net.URL("https://astralparty-xingshu.lanxichaxu.cn/api/stats/matches?slot=all&mode=all&days=7")
+                val conn = (url.openConnection() as HttpsURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 10_000
+                    readTimeout = 12_000
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("User-Agent", "XingShu-Android/${BuildConfig.VERSION_NAME}")
+                }
+                val text = try {
+                    if (conn.responseCode !in 200..299) throw IOException("HTTP ${conn.responseCode}")
+                    conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                } finally {
+                    conn.disconnect()
+                }
+                val parsed = parseHotHeroesTop5(text)
+                lastHotHeroesFetchMs = SystemClock.elapsedRealtime()
+                activity.runOnUiThread {
+                    if (disposed) return@runOnUiThread
+                    hotHeroesLoading = false
+                    if (parsed.isNotEmpty()) {
+                        hotHeroes.clear()
+                        hotHeroes.addAll(parsed)
+                    }
+                }
+            } catch (_: Exception) {
+                activity.runOnUiThread {
+                    if (!disposed) hotHeroesLoading = false
+                }
+            }
+        }
+    }
+
+    private fun parseHotHeroesTop5(rawJson: String): List<HotHeroItem> {
+        val root = JSONObject(rawJson)
+        val heroesArr = root.optJSONArray("heroes")
+            ?: root.optJSONObject("data")?.optJSONArray("heroes")
+            ?: return emptyList()
+        val charById = codexBundle.characters.associateBy { it.id }
+        val totalPicks = (0 until heroesArr.length()).sumOf { i ->
+            val o = heroesArr.optJSONObject(i) ?: return@sumOf 0
+            o.optInt("picks", o.optInt("matches", o.optInt("count", 0)))
+        }.coerceAtLeast(1)
+        val list = ArrayList<HotHeroItem>()
+        for (i in 0 until heroesArr.length()) {
+            val o = heroesArr.optJSONObject(i) ?: continue
+            val hid = o.optInt("heroId", o.optInt("roleId", o.optInt("id", 0)))
+            val picks = o.optInt("picks", o.optInt("matches", o.optInt("count", 0)))
+            if (picks <= 0) continue
+            val name = o.optString("name", "").ifBlank { charById[hid]?.name ?: "角色 #$hid" }
+            val pickRateRaw = o.optDouble("pickRate", -1.0)
+            val pickPct = when {
+                pickRateRaw in 0.0..1.0 -> (pickRateRaw * 100.0).toFloat()
+                pickRateRaw > 1.0 -> pickRateRaw.toFloat()
+                else -> (picks * 100f / totalPicks)
+            }
+            val winRateRaw = o.optDouble("winRate", -1.0)
+            val winPct = when {
+                winRateRaw in 0.0..1.0 -> (winRateRaw * 100.0).toFloat()
+                winRateRaw > 1.0 -> winRateRaw.toFloat()
+                else -> {
+                    val wins = o.optInt("wins", 0)
+                    if (picks > 0) wins * 100f / picks else 0f
+                }
+            }
+            list.add(HotHeroItem(hid, name, picks, pickPct, winPct))
+        }
+        return list.sortedByDescending { it.picks }.take(5)
     }
 }

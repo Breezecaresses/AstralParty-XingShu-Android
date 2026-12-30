@@ -640,7 +640,7 @@ private fun LoaderRuntimeEnvCard(
 }
 
 @Composable
-private fun LoaderSpeedEngineCard(
+internal fun LoaderSpeedEngineCard(
     controller: AppController,
     privReady: Boolean,
     onOpenMods: () -> Unit,
@@ -954,7 +954,7 @@ private fun LoaderCustomizeShortcutCard(onOpenCustomize: () -> Unit) {
 }
 
 @Composable
-private fun LoaderRuntimeLogCard(controller: AppController) {
+internal fun LoaderRuntimeLogCard(controller: AppController) {
     val xs = XsPalette
     XsCard(
         cornerRadius = 18.dp,

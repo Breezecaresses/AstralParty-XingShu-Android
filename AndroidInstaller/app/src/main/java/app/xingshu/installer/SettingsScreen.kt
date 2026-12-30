@@ -45,7 +45,6 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun SettingsScreen(controller: AppController) {
-    val privReady = controller.isPrivilegeReady()
     val isTablet = LocalConfiguration.current.screenWidthDp >= 600
 
     Column(
@@ -55,11 +54,6 @@ internal fun SettingsScreen(controller: AppController) {
             .padding(horizontal = if (isTablet) 28.dp else 16.dp, vertical = if (isTablet) 20.dp else 14.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        XsPageHeader(
-            title = "设置",
-            subtitle = "星枢启动器 v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · ${controller.privilegeChipLabel()}",
-        )
-
         if (isTablet) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -68,33 +62,58 @@ internal fun SettingsScreen(controller: AppController) {
             ) {
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
-                    SettingsPrivilegeSection(controller, privReady)
-                    SettingsAccountSyncSection(controller)
-                    SettingsRoomGuidanceSection()
+                    AppearanceSection(controller)
                 }
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
+                    SettingsChannelQuickSection(controller)
                     SettingsUpdateAndDiagSection(controller)
                     SettingsRepositorySection(controller)
                 }
             }
         } else {
-            SettingsPrivilegeSection(controller, privReady)
-            SettingsAccountSyncSection(controller)
-            SettingsRoomGuidanceSection()
+            AppearanceSection(controller)
+            SettingsChannelQuickSection(controller)
             SettingsUpdateAndDiagSection(controller)
             SettingsRepositorySection(controller)
         }
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(16.dp))
     }
 }
 
 @Composable
-private fun SettingsPrivilegeSection(controller: AppController, privReady: Boolean) {
+private fun SettingsChannelQuickSection(controller: AppController) {
+    val xs = XsPalette
+    val ch = controller.selectedChannel()
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        XsSectionHeader(title = "游戏与授权")
+        XsCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
+            XsHairlineRow(
+                title = "游戏渠道",
+                subtitle = ch?.let { "${it.label} · ${it.versionName.ifEmpty { "3.3.0" }} (${it.packageName})" } ?: "未检测到已安装渠道",
+                glyphPaths = XsGlyphs.forPage("phone"),
+                trailingText = "更改",
+                onClick = { controller.showChannelSheet = true },
+            )
+            HorizontalDivider(thickness = 1.dp, color = xs.line)
+            XsHairlineRow(
+                title = "本地文件授权",
+                subtitle = controller.privilegeStatusDetail(),
+                glyphPaths = XsGlyphs.forPage("accounts"),
+                trailingTag = controller.privilegeChipLabel(),
+                trailingTagTone = if (controller.isPrivilegeReady()) XsTagTone.Ok else XsTagTone.Attention,
+                onClick = { controller.showConnectSheet = true },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun SettingsPrivilegeSection(controller: AppController, privReady: Boolean) {
     val xs = XsPalette
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         XsSectionHeader(
@@ -145,7 +164,7 @@ private fun SettingsPrivilegeSection(controller: AppController, privReady: Boole
 }
 
 @Composable
-private fun SettingsAccountSyncSection(controller: AppController) {
+internal fun SettingsAccountSyncSection(controller: AppController) {
     val xs = XsPalette
     val session = controller.boundSession
     val tfColors = OutlinedTextFieldDefaults.colors(
@@ -377,7 +396,7 @@ private fun SettingsAccountSyncSection(controller: AppController) {
 }
 
 @Composable
-private fun SettingsRoomGuidanceSection() {
+internal fun SettingsRoomGuidanceSection() {
     val xs = XsPalette
     XsCard(
         containerColor = xs.surface,
