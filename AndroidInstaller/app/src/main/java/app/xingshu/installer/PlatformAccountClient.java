@@ -264,7 +264,8 @@ final class PlatformAccountClient {
         return out;
     }
 
-    private static Map<String, Object> requestJson(String method, String path, String token, String jsonBody) throws Exception {
+    /** Also used by {@link FeedbackClient}. */
+    static Map<String, Object> requestJson(String method, String path, String token, String jsonBody) throws Exception {
         URL url = PayloadDownloadManager.validateOfficialUrl(ORIGIN + path);
         HttpURLConnection rawConn = (HttpURLConnection) url.openConnection();
         if (!(rawConn instanceof HttpsURLConnection)) {

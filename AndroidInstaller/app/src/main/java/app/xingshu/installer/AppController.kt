@@ -308,7 +308,8 @@ internal class AppController(private val activity: Activity) {
     var workshopKindFilter by mutableStateOf("all")
 
     // XingShu Platform Account & Emote Reactions
-    var platformToken by mutableStateOf("")
+    // Read right away: a link may open the feedback page before the rest of [initialize] is done.
+    var platformToken by mutableStateOf(prefs.getString("platformToken", "") ?: "")
     var platformUser by mutableStateOf<PlatformAccountClient.PlatformUser?>(null)
     var platformAuthBusy by mutableStateOf(false)
     var platformAuthError by mutableStateOf("")
@@ -399,6 +400,7 @@ internal class AppController(private val activity: Activity) {
     var onPickCardArtImageRequest: (() -> Unit)? = null
     var onPickCustomFontRequest: (() -> Unit)? = null
     var onExportLogRequest: ((String) -> Unit)? = null
+    val help = HelpCenter(activity, prefs, this)
     var onRequestVpnConsent: ((Intent) -> Unit)? = null
 
     private val captureStoreListener = ChannelCaptureStore.Listener {
@@ -570,7 +572,7 @@ internal class AppController(private val activity: Activity) {
                     val modJson = withPrivilegeBlocking({ it.listInstalledMods(selectedPackageName) }, { it.listInstalledMods(selectedPackageName) }, { it.listInstalledMods(selectedPackageName) })
                     activity.runOnUiThread {
                         if (disposed) return@runOnUiThread
-                        applyScannedPackages(scanJson)
+                        applyScannedPackages(scanJson, resolved)
                         applyListedMods(modJson)
                         val ch = selectedChannel()
                         if (ch?.installState == "upgrade") {
@@ -588,7 +590,6 @@ internal class AppController(private val activity: Activity) {
         if (boundSession != null) {
             refreshCloudAccountAsync()
         }
-        platformToken = prefs.getString("platformToken", "") ?: ""
         if (platformToken.isNotBlank()) {
             refreshPlatformAccountAsync()
         } else {
@@ -636,33 +637,95 @@ internal class AppController(private val activity: Activity) {
         if (isPrivilegeReady() && !speedEngineBusy) {
             refreshSpeedEngineStatusAsync()
         }
+        checkGameVersions()
         refreshCoreSpecIfStaleAsync()
+        help.onResume()
     }
 
+    /** Game versions a rescan was already done for, as the system spells them. */
+    private val scannedVersions = HashMap<String, String>()
+
+    /** The game may have been updated in its store while the launcher stayed open. */
+    private fun checkGameVersions() {
+        val changed = GameVersionCheck.changed(channels, scannedVersions) { pkg ->
+            try {
+                @Suppress("DEPRECATION")
+                appContext.packageManager.getPackageInfo(pkg, 0).versionName
+            } catch (_: Exception) {
+                null
+            }
+        }
+        when (GameVersionCheck.stepFor(changed, isPrivilegeReady(), busy)) {
+            GameVersionCheck.Step.NOTHING -> Unit
+            GameVersionCheck.Step.UPDATE_VERSIONS -> {
+                val next = GameVersionCheck.updated(channels, changed)
+                channels.clear()
+                channels.addAll(next)
+            }
+            GameVersionCheck.Step.RESCAN -> worker.execute {
+                if (disposed || busy) return@execute
+                try {
+                    val spec = resolveCoreSpecBlocking(forceRefresh = false)
+                    syncCoreSpecToPrivilegeBlocking(spec)
+                    val scanJson = withPrivilegeBlocking({ it.scanPackages() }, { it.scanPackages() }, { it.scanPackages() })
+                    activity.runOnUiThread {
+                        if (disposed) return@runOnUiThread
+                        applyScannedPackages(scanJson, spec)
+                        if (MiniJson.stringField(MiniJson.parseObject(scanJson), "error").isEmpty()) scannedVersions.putAll(changed)
+                    }
+                    refreshInstalledModsAsync()
+                } catch (_: Exception) {
+                    // Still different, so the next return into the launcher tries again.
+                }
+            }
+        }
+    }
+
+    /** Only asks for the manifest; [resolveCoreSpecBlocking] has the game scanned again when that is needed. */
     private fun refreshCoreSpecIfStaleAsync() {
         if (disposed || busy) return
         worker.execute {
             if (disposed || busy) return@execute
             try {
-                val previous = coreSpec
-                val resolved = resolveCoreSpecBlocking(forceRefresh = false)
-                val specChanged = resolved.patchSha256 != previous.patchSha256 || resolved.runtimeVersion != previous.runtimeVersion
-                if (specChanged && isPrivilegeReady()) {
-                    syncCoreSpecToPrivilegeBlocking(resolved)
-                    val scanJson = withPrivilegeBlocking({ it.scanPackages() }, { it.scanPackages() }, { it.scanPackages() })
-                    activity.runOnUiThread {
-                        if (!disposed) {
-                            applyScannedPackages(scanJson)
-                        }
-                    }
+                resolveCoreSpecBlocking(forceRefresh = false)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /** The manifest the last scan went by, and whether a scan for a newer one is under way. */
+    private var scannedSpec: CoreRuntimeSpec? = null
+    private var rescanning = false
+
+    private fun scanOutdated(): Boolean =
+        !disposed && !rescanning && isPrivilegeReady() && GameVersionCheck.outdated(scannedSpec, coreSpec, channels)
+
+    /** When it is skipped or fails, the next look at the manifest asks again. */
+    private fun rescanIfOutdated() {
+        if (busy || batchModsBusy || !scanOutdated()) return
+        val spec = coreSpec
+        rescanning = true
+        worker.execute {
+            val scanJson = try {
+                if (disposed || busy || batchModsBusy) {
+                    null
+                } else {
+                    syncCoreSpecToPrivilegeBlocking(spec)
+                    withPrivilegeBlocking({ it.scanPackages() }, { it.scanPackages() }, { it.scanPackages() })
                 }
             } catch (_: Exception) {
+                null
+            }
+            activity.runOnUiThread {
+                rescanning = false
+                if (!disposed && scanJson != null) applyScannedPackages(scanJson, spec)
             }
         }
     }
 
     fun dispose() {
         disposed = true
+        help.dispose()
         webPollCancelled = true
         ChannelCaptureStore.removeListener(captureStoreListener)
         stopMdnsDiscovery()
@@ -744,7 +807,7 @@ internal class AppController(private val activity: Activity) {
     }
 
     fun selectPrimaryTab(tab: NavTab) {
-        subPages.clear()
+        clearSubPages()
         activeTab = tab
         if (tab == NavTab.MODS && modsSubTab == "workshop") {
             refreshWorkshopIfStale(5_000L)
@@ -760,18 +823,22 @@ internal class AppController(private val activity: Activity) {
             is SubPage.GameLook, is SubPage.UiDebug -> refreshCustomizeStateAsync()
             is SubPage.SpeedEngine -> if (isPrivilegeReady()) refreshSpeedEngineStatusAsync()
             is SubPage.Diagnostics -> refreshCacheBytes()
+            is SubPage.Feedback -> help.onFeedbackOpened(page.seed)
             else -> Unit
         }
     }
 
     fun popSubPage(): Boolean {
         if (subPages.isEmpty()) return false
+        // The feedback page has a list and details of its own; back leaves those first.
+        if (currentSubPage is SubPage.Feedback && help.feedback.stepBack()) return true
         subPages.removeAt(subPages.lastIndex)
         return true
     }
 
     fun clearSubPages() {
         subPages.clear()
+        help.feedback.leave()
     }
 
     fun toast(msg: String, action: SnackbarAction? = null) {
@@ -789,6 +856,7 @@ internal class AppController(private val activity: Activity) {
         if (disposed || msg.isBlank()) return
         val stamp = SimpleDateFormat("HH:mm:ss", Locale.CHINA).format(Date())
         logs.add(0, "[$stamp] $msg")
+        LauncherLogStore.record(msg)
         if (logs.size > 60) {
             logs.removeRange(60, logs.size)
         }
@@ -835,7 +903,7 @@ internal class AppController(private val activity: Activity) {
                     useRoot = true
                     useShizuku = false
                     rootConnected = true
-                    applyScannedPackages(scanJson)
+                    applyScannedPackages(scanJson, spec)
                     applyListedMods(modJson)
                     appendLog("已自动连接 Root 超级用户授权。")
                 }
@@ -903,7 +971,7 @@ internal class AppController(private val activity: Activity) {
                     rootStatusError = false
                     rootStatusMessage = "Root 超级用户权限已连接（通道：${root.resolvedBinary() ?: "su"}）。"
                     prefs.edit().putBoolean("preferRootMode", true).apply()
-                    applyScannedPackages(scanJson)
+                    applyScannedPackages(scanJson, spec)
                     applyListedMods(modJson)
                     showConnectSheet = false
                     toast("Root 超级用户权限已授权")
@@ -1252,7 +1320,7 @@ internal class AppController(private val activity: Activity) {
                     shizukuModeLabel = "直连模式 (UID $uid)"
                     shizukuStatusMessage = "Shizuku 授权已就绪（直连模式 · UID $uid）。"
                     showConnectSheet = false
-                    appendLog("Shizuku 直连授权通道已就绪（UID=$uid）。")
+                    appendLog("Shizuku 直连授权通道已就绪（UID $uid）。")
                     toast("Shizuku 已连接（直连模式）")
                     scanPackagesAndInspect()
                     refreshInstalledModsAsync()
@@ -1349,7 +1417,7 @@ internal class AppController(private val activity: Activity) {
                     adbConnected = true
                     connectedHost = adb.connectedHost()
                     prefs.edit().putString("connectionPort", port.toString()).putBoolean("wirelessPaired", true).apply()
-                    applyScannedPackages(scanJson)
+                    applyScannedPackages(scanJson, spec)
                     applyListedMods(modJson)
                     appendLog("已自动连接无线调试：${adb.connectedHost()}:$port")
                 }
@@ -1413,7 +1481,7 @@ internal class AppController(private val activity: Activity) {
                         connectedHost = adb.connectedHost()
                         connectionPortInput = connPort.toString()
                         prefs.edit().putString("connectionPort", connPort.toString()).apply()
-                        applyScannedPackages(scanJson)
+                        applyScannedPackages(scanJson, spec)
                         applyListedMods(modJson)
                         showConnectSheet = false
                         wirelessStatusError = false
@@ -1491,7 +1559,7 @@ internal class AppController(private val activity: Activity) {
                     connectedHost = adb.connectedHost()
                     connectionPortInput = targetPort.toString()
                     prefs.edit().putString("connectionPort", targetPort.toString()).putBoolean("wirelessPaired", true).apply()
-                    applyScannedPackages(scanJson)
+                    applyScannedPackages(scanJson, spec)
                     applyListedMods(modJson)
                     showConnectSheet = false
                     wirelessStatusError = false
@@ -1552,6 +1620,8 @@ internal class AppController(private val activity: Activity) {
         activity.runOnUiThread {
             if (!disposed) {
                 coreSpec = resolved
+                // Behind whatever is running now, which often scans by itself.
+                if (scanOutdated()) worker.execute { activity.runOnUiThread { rescanIfOutdated() } }
             }
         }
         return resolved
@@ -1598,7 +1668,7 @@ internal class AppController(private val activity: Activity) {
                 activity.runOnUiThread {
                     if (disposed) return@runOnUiThread
                     busy = false
-                    applyScannedPackages(scanJson)
+                    applyScannedPackages(scanJson, spec)
                     lastResultText = inspectOut
                     appendLog("渠道检测完成：${inspectOut.lineSequence().firstOrNull() ?: ""}")
                 }
@@ -1618,9 +1688,13 @@ internal class AppController(private val activity: Activity) {
         val pkg = selectedPackageName
         busy = true
         worker.execute {
+            var scanned: (() -> Unit)? = null
             val out = try {
                 val spec = resolveCoreSpecBlocking(forceRefresh = true)
                 syncCoreSpecToPrivilegeBlocking(spec)
+                // The home and mods pages go by the scan and must not contradict this result.
+                val scanJson = withPrivilegeBlocking({ it.scanPackages() }, { it.scanPackages() }, { it.scanPackages() })
+                scanned = { applyScannedPackages(scanJson, spec) }
                 withPrivilegeBlocking({ it.inspect(pkg) }, { it.inspect(pkg) }, { it.inspect(pkg) })
             } catch (e: Exception) {
                 "检查未通过：${e.message}"
@@ -1628,6 +1702,7 @@ internal class AppController(private val activity: Activity) {
             activity.runOnUiThread {
                 if (disposed) return@runOnUiThread
                 busy = false
+                scanned?.invoke()
                 lastResultText = out
                 appendLog(out.lineSequence().take(2).joinToString(" "))
             }
@@ -1678,7 +1753,7 @@ internal class AppController(private val activity: Activity) {
                     busy = false
                     runtimeProgress = RuntimeProgressState()
                     lastResultText = out
-                    applyScannedPackages(scanJson)
+                    applyScannedPackages(scanJson, spec)
                     refreshCacheBytes()
                     toast(out.lineSequence().firstOrNull() ?: out)
                 }
@@ -2079,7 +2154,7 @@ internal class AppController(private val activity: Activity) {
                         activity.runOnUiThread {
                             batchModsBusy = false
                             runtimeProgress = RuntimeProgressState()
-                            applyScannedPackages(scanJson)
+                            applyScannedPackages(scanJson, spec)
                             toast(out)
                         }
                         return@execute
@@ -2106,7 +2181,7 @@ internal class AppController(private val activity: Activity) {
                     batchModsBusy = false
                     runtimeProgress = RuntimeProgressState()
                     if (disposed) return@runOnUiThread
-                    applyScannedPackages(scanJson)
+                    applyScannedPackages(scanJson, spec)
                     if (parsed["ok"] == true) {
                         applyOfficialModulesMap(
                             raw = parsed["officialModules"],
@@ -2550,7 +2625,7 @@ internal class AppController(private val activity: Activity) {
 
     fun openWorkshopCategory(filterKey: String) {
         workshopKindFilter = filterKey
-        subPages.clear()
+        clearSubPages()
         activeTab = NavTab.MODS
         modsSubTab = "workshop"
         refreshWorkshopIfStale(5_000L)
@@ -2559,7 +2634,7 @@ internal class AppController(private val activity: Activity) {
     fun openWorkshopModByDeepLink(modRef: String) {
         val clean = modRef.trim()
         if (!AndroidWorkshopClient.isSafeModId(clean)) return
-        subPages.clear()
+        clearSubPages()
         activeTab = NavTab.MODS
         modsSubTab = "workshop"
         val lower = clean.lowercase(Locale.ROOT)
@@ -2606,7 +2681,7 @@ internal class AppController(private val activity: Activity) {
 
     // ---- XingShu Platform Account & Emote Reactions ----
 
-    private fun getOrCreateGuestReactionId(): String {
+    internal fun getOrCreateGuestReactionId(): String {
         val existing = prefs.getString("workshopGuestReactionId", "")?.trim().orEmpty()
         if (existing.matches(Regex("^[A-Za-z0-9_-]{8,64}$"))) {
             return existing
@@ -2643,34 +2718,45 @@ internal class AppController(private val activity: Activity) {
     }
 
     private fun applyPlatformSession(session: PlatformAccountClient.SessionResult) {
+        val changed = platformToken.trim() != session.token.trim() || platformUser?.id != session.user?.id
         platformToken = session.token
         prefs.edit().putString("platformToken", session.token).apply()
         platformUser = session.user
         platformUserReactions.clear()
         platformUserReactions.putAll(session.reactionsMulti)
+        if (changed) help.accountChanged()
     }
 
     private fun clearPlatformSession() {
+        val changed = platformToken.isNotBlank() || platformUser != null
         platformToken = ""
         platformUser = null
         prefs.edit().remove("platformToken").apply()
         loadGuestReactionsMultiIntoState()
+        if (changed) help.accountChanged()
     }
 
-    fun refreshPlatformAccountAsync() {
+    /** Drops a login the server no longer accepts. False when another one took its place meanwhile. */
+    fun expirePlatformSession(token: String): Boolean {
+        if (disposed || token.isBlank() || platformToken.trim() != token) return false
+        help.feedback.loginExpired()
+        clearPlatformSession()
+        return true
+    }
+
+    fun refreshPlatformAccountAsync(onFailed: (() -> Unit)? = null) {
         val tok = platformToken.trim()
         if (tok.isEmpty()) return
         authWorker.execute {
             try {
                 val res = PlatformAccountClient.fetchMe(tok)
                 activity.runOnUiThread {
-                    if (!disposed) applyPlatformSession(res)
+                    if (!disposed && platformToken.trim() == tok) applyPlatformSession(res)
                 }
             } catch (_: PlatformAccountClient.UnauthorizedException) {
-                activity.runOnUiThread {
-                    if (!disposed) clearPlatformSession()
-                }
+                activity.runOnUiThread { expirePlatformSession(tok) }
             } catch (_: Exception) {
+                if (onFailed != null) activity.runOnUiThread { if (!disposed) onFailed() }
             }
         }
     }
@@ -2772,9 +2858,7 @@ internal class AppController(private val activity: Activity) {
                     // Expired platform token: seamlessly clear session and retry as guest so the click never gets blocked
                     usedGuest = true
                     val fallbackGuest = getOrCreateGuestReactionId()
-                    activity.runOnUiThread {
-                        if (!disposed) clearPlatformSession()
-                    }
+                    activity.runOnUiThread { expirePlatformSession(tok) }
                     PlatformAccountClient.setModReaction("", fallbackGuest, mod.id, cleanEmote, action)
                 }
                 activity.runOnUiThread {
@@ -3547,6 +3631,10 @@ internal class AppController(private val activity: Activity) {
         )
     }
 
+    /** One log file of the plugin or the game, by a name from [DiagnosticLogs]. Reply of the engine as is. */
+    internal fun readDiagnosticLogBlocking(pkg: String, name: String): String =
+        executeCustomizeOpBlocking(pkg, "diag_log", MiniJson.stringify(mapOf("name" to name)))
+
     private fun executeCustomizeImportBlocking(pkg: String, targetKind: String, fileName: String, staged: File): String {
         return withPrivilegeBlocking(
             shizukuCall = { binder ->
@@ -4122,12 +4210,16 @@ internal class AppController(private val activity: Activity) {
         if (intent == null) return
         if (Intent.ACTION_VIEW != intent.action || intent.data == null) return
         val uri = intent.data!!
+        if (HelpText.isFeedbackLink(uri.toString())) {
+            help.openFeedbackFromGame()
+            return
+        }
         if ("xingshu".equals(uri.scheme, ignoreCase = true)) {
             val modRef = AndroidWorkshopClient.parseModDeepLinkRef(uri.toString())
             if (modRef != null) {
                 openWorkshopModByDeepLink(modRef)
             } else {
-                subPages.clear()
+                clearSubPages()
                 activeTab = NavTab.MODS
                 modsSubTab = "workshop"
                 refreshWorkshopIfStale(5_000L)
@@ -4813,34 +4905,12 @@ internal class AppController(private val activity: Activity) {
         }
     }
 
-    fun exportDiagnosticLog() {
-        val ts = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.CHINA).format(Date())
-        onExportLogRequest?.invoke("XingShu-Android-$ts.log")
-    }
-
-    fun writeDiagnosticLogToUri(uri: Uri) {
-        try {
-            appContext.contentResolver.openOutputStream(uri)?.use { out ->
-                out.write(buildDiagnosticReport().toByteArray(Charsets.UTF_8))
-                out.flush()
-            }
-            toast("已保存诊断报告文件。")
-        } catch (e: Exception) {
-            toast("保存诊断日志失败：${e.message}")
-        }
-    }
-
-    fun copyDiagnosticLogToClipboard() {
-        val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        cm?.setPrimaryClip(ClipData.newPlainText("XingShu Diagnostics", buildDiagnosticReport()))
-        toast("已复制诊断信息到剪贴板。")
-    }
-
+    /** Facts for the summary of a diagnostic bundle; the log lines travel as files of their own. */
     fun buildDiagnosticReport(): String = buildString {
         appendLine("=== 星枢安卓启动器 · 诊断报告 ===")
         appendLine("版本：${BuildConfig.VERSION_NAME} (code=${BuildConfig.VERSION_CODE})")
         appendLine("官方插件目标组件：${coreSpec.runtimeVersion}（适配游戏 ${coreSpec.gameVersion} · 来源 ${coreSpec.source}）")
-        appendLine("设备：${Build.MODEL} / Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+        appendLine("手机：${Build.MODEL} / Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
         appendLine("选中渠道包名：$selectedPackageName")
         appendLine("已发现渠道数：${channels.size}")
         appendLine("授权通道：${when {
@@ -4858,8 +4928,6 @@ internal class AppController(private val activity: Activity) {
             appendLine(lastResultText)
         }
         appendLine()
-        appendLine("--- 运行日志 ---")
-        logs.forEach { appendLine(it) }
     }
 
     fun openExternalBrowser(url: String) {
@@ -4882,7 +4950,8 @@ internal class AppController(private val activity: Activity) {
 
     // ---- JSON parsers ----
 
-    private fun applyScannedPackages(scanJson: String) {
+    /** [spec] is the manifest the scan went by; without one it is not known to be the current one. */
+    private fun applyScannedPackages(scanJson: String, spec: CoreRuntimeSpec? = null) {
         try {
             val root = MiniJson.parseObject(scanJson)
             val err = MiniJson.stringField(root, "error")
@@ -4891,6 +4960,7 @@ internal class AppController(private val activity: Activity) {
                 return
             }
             val rawList = root["packages"] as? List<*> ?: return
+            if (spec != null) scannedSpec = spec
             val parsed = mutableListOf<ChannelEntry>()
             for (obj in rawList) {
                 val map = obj as? Map<*, *> ?: continue

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -38,6 +39,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -80,6 +82,9 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -363,14 +368,16 @@ fun XsSwitch(
         modifier = modifier
             .defaultMinSize(minWidth = 48.dp, minHeight = 36.dp)
             .alpha(if (enabled) 1f else 0.42f)
-            .clickable(
+            // Unlike a plain click with the switch role, this also tells screen readers on or off.
+            .toggleable(
+                value = checked,
                 enabled = enabled,
                 role = Role.Switch,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
             ) {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onCheckedChange(!checked)
+                onCheckedChange(it)
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -390,6 +397,45 @@ fun XsSwitch(
                     .background(knobColor),
             )
         }
+    }
+}
+
+/**
+ * A whole line that is one switch: the text and the switch are read out together and a tap anywhere
+ * on the line turns it. No press effect, so it looks like a plain line with a switch at its end.
+ */
+@Composable
+fun XsSwitchRow(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onCheckedChange(it)
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        content()
+        XsSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            modifier = Modifier.clearAndSetSemantics {},
+        )
     }
 }
 
@@ -841,6 +887,7 @@ fun XsSegmentedControl(
                         .heightIn(min = 38.dp)
                         .clip(RoundedCornerShape(9.dp))
                         .background(if (active) xs.tile else Color.Transparent)
+                        .semantics { selected = active }
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelect(idx)
@@ -898,6 +945,7 @@ fun XsFilterStrip(
                     .heightIn(min = 38.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(if (active) xs.tile else Color.Transparent)
+                    .semantics { selected = active }
                     .clickable { onSelect(key) }
                     .padding(horizontal = 11.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,

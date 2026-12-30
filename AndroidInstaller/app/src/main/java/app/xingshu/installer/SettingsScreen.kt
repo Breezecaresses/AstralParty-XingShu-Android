@@ -20,8 +20,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Gamepad
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.SaveAlt
@@ -94,7 +94,7 @@ private fun SettingsChannelQuickSection(controller: AppController) {
         XsCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
             XsHairlineRow(
                 title = "游戏渠道",
-                subtitle = ch?.let { "${it.label} · ${it.versionName.ifEmpty { "3.3.0" }} (${it.packageName})" } ?: "未检测到已安装渠道",
+                subtitle = ch?.let { "${it.label} · ${it.versionName.ifEmpty { "没有读到版本" }} (${it.packageName})" } ?: "未检测到已安装渠道",
                 glyphPaths = XsGlyphs.forPage("phone"),
                 trailingText = "更改",
                 onClick = { controller.showChannelSheet = true },
@@ -472,6 +472,24 @@ private fun SettingsUpdateAndDiagSection(controller: AppController) {
                 )
             }
 
+            XsSwitchRow(
+                checked = controller.help.catVisible,
+                onCheckedChange = { controller.help.showCat(it) },
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "右下角的小猫",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = xs.text,
+                    )
+                    Text(
+                        text = "在主页和工具页，点它就能写反馈。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = xs.text3,
+                    )
+                }
+            }
+
             HorizontalDivider(thickness = 1.dp, color = xs.line)
 
             Row(
@@ -525,18 +543,18 @@ private fun SettingsUpdateAndDiagSection(controller: AppController) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 XsButton(
-                    text = "保存诊断日志",
-                    onClick = { controller.exportDiagnosticLog() },
+                    text = "写反馈",
+                    onClick = { controller.help.openFeedback(FeedbackSeed()) },
                     style = XsButtonStyle.Quiet,
-                    leadingIcon = Icons.Rounded.SaveAlt,
+                    leadingIcon = Icons.Rounded.EditNote,
                     compact = true,
                     modifier = Modifier.weight(1f),
                 )
                 XsButton(
-                    text = "复制诊断文本",
-                    onClick = { controller.copyDiagnosticLogToClipboard() },
+                    text = "导出诊断包",
+                    onClick = { controller.help.openBundle() },
                     style = XsButtonStyle.Quiet,
-                    leadingIcon = Icons.Rounded.Info,
+                    leadingIcon = Icons.Rounded.SaveAlt,
                     compact = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -596,13 +614,18 @@ private fun SettingsRepositorySection(controller: AppController) {
             }
 
             XsButton(
-                text = "星枢在线网页工坊 · QQ 群 1080908767",
+                text = "星枢网页",
                 onClick = { controller.openExternalBrowser("https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/") },
                 style = XsButtonStyle.Quiet,
                 leadingIcon = Icons.Rounded.Public,
                 compact = true,
                 modifier = Modifier.fillMaxWidth(),
             )
+
+            Column {
+                Text("QQ 群，点击群号即可复制", style = MaterialTheme.typography.bodySmall, color = xs.text3)
+                QqGroupRows(controller)
+            }
         }
     }
 }

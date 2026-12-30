@@ -790,6 +790,7 @@ private fun CompactCoreFrameworkStrip(
     val targetVer = CoreRuntimeSpec.shortVersionLabel(controller.coreSpec.runtimeVersion)
     val installedVer = CoreRuntimeSpec.shortVersionLabel(controller.selectedInstalledCoreVersion())
     val rtProg = controller.runtimeProgress
+    val blocked = if (installed || upgrade) null else HomeText.cannotInstall(controller.help.homeFacts())
 
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -814,6 +815,7 @@ private fun CompactCoreFrameworkStrip(
                         text = when {
                             upgrade -> "星枢核心可更新 · $installedVer → $targetVer"
                             installed -> "星枢核心已安装 · ${installedVer.ifEmpty { targetVer }}"
+                            blocked != null -> "星枢官方插件核心 · 暂时不能安装"
                             else -> "星枢官方插件核心 · 未安装"
                         },
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
@@ -825,7 +827,7 @@ private fun CompactCoreFrameworkStrip(
                         text = if (rtProg.active && rtProg.stage.isNotBlank()) {
                             rtProg.stage
                         } else {
-                            "目标渠道：${ch?.label ?: "未检测"} · 游戏内已支持免权限直连热更"
+                            blocked ?: "目标渠道：${ch?.label ?: "未检测"} · 游戏内已支持免权限直连热更"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (upgrade) xs.noteFg.copy(alpha = 0.8f) else xs.text3,
@@ -834,7 +836,7 @@ private fun CompactCoreFrameworkStrip(
                     )
                 }
 
-                if (!installed || upgrade) {
+                if (upgrade || (!installed && blocked == null)) {
                     XsButton(
                         text = if (upgrade) "更新" else "安装",
                         onClick = { controller.installOrRestoreCorePlugin(restore = false) },

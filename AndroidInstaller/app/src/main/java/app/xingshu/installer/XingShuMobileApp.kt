@@ -113,7 +113,8 @@ internal fun XingShuMobileApp(controller: AppController) {
         }
 
         val currentSubPage = controller.currentSubPage
-        BackHandler(enabled = currentSubPage != null) {
+        // The guide covers everything; the page below it must not close unseen.
+        BackHandler(enabled = currentSubPage != null && !controller.showOnboardingWizard) {
             controller.popSubPage()
         }
 
@@ -130,6 +131,19 @@ internal fun XingShuMobileApp(controller: AppController) {
             controller.activeTab == NavTab.HOME ||
                 (controller.activeTab == NavTab.MODS && controller.modsSubTab != "workshop")
             )
+
+        // Sits on the edge of whatever is at the bottom. The mods page keeps its own full-width bar there.
+        val showCat = controller.help.catVisible && currentSubPage == null &&
+            (controller.activeTab == NavTab.HOME || controller.activeTab == NavTab.TOOLS)
+        val cat: @Composable (Modifier) -> Unit = { place ->
+            FeedbackCat(
+                news = controller.help.feedback.news,
+                animationsOff = controller.help::animationsOff,
+                onOpen = { controller.help.openFeedback() },
+                // The launch bar has 8dp of air above its card; go down through it, or the kitten floats.
+                modifier = place.padding(end = 18.dp).offset(y = if (showLaunchDock) 8.dp else 0.dp),
+            )
+        }
 
         val snackbarHost: @Composable () -> Unit = {
             SnackbarHost(hostState = snackbarHostState) { data ->
@@ -212,6 +226,7 @@ internal fun XingShuMobileApp(controller: AppController) {
                                         .fillMaxWidth(),
                                 ) {
                                     ActiveScreenHost(controller = controller)
+                                    if (showCat) cat(Modifier.align(Alignment.BottomEnd))
                                 }
                                 if (showLaunchDock) {
                                     LaunchDockHost(controller = controller)
@@ -262,6 +277,7 @@ internal fun XingShuMobileApp(controller: AppController) {
                             .padding(innerPadding),
                     ) {
                         ActiveScreenHost(controller = controller)
+                        if (showCat) cat(Modifier.align(Alignment.BottomEnd))
                     }
                 }
             }
@@ -777,6 +793,9 @@ internal fun XingShuMobileApp(controller: AppController) {
                 )
             }
         }
+
+        // 11. Diagnostic bundle: what goes in, then send or keep it
+        BundleDialog(controller)
     }
 }
 
@@ -804,7 +823,7 @@ private fun LaunchDockHost(controller: AppController) {
 
     XsBottomLaunchDock(
         channelLabel = ch?.label ?: "未检测渠道",
-        channelVersion = ch?.versionName?.ifBlank { "3.3.0" } ?: "",
+        channelVersion = ch?.versionName.orEmpty(),
         statusSummary = statusSummary,
         isLaunchingOrBusy = controller.busy || controller.runtimeProgress.active,
         progressFraction = progressFrac,
@@ -1040,6 +1059,7 @@ private fun ActiveScreenHost(controller: AppController) {
         is SubPage.GameLook -> GameLookScreen(controller = controller, initialTab = sub.initialTab)
         is SubPage.SpeedEngine -> SpeedEngineSubScreen(controller = controller)
         is SubPage.Diagnostics -> DiagnosticsSubScreen(controller = controller)
+        is SubPage.Feedback -> FeedbackScreen(controller = controller)
         is SubPage.GameAccounts -> GameAccountsSubScreen(controller = controller)
         is SubPage.InstallRecords -> InstallRecordsSubScreen(controller = controller)
         is SubPage.UiDebug -> UiDebugSubScreen(controller = controller)

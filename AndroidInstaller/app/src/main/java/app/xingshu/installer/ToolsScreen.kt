@@ -91,8 +91,8 @@ internal fun ToolsScreen(controller: AppController) {
                 )
                 HorizontalDivider(thickness = 1.dp, color = xs.line)
                 XsHairlineRow(
-                    title = "检查问题与运行日志",
-                    subtitle = "5 项环境自检、实时运行日志、清理缓存与导出诊断报告",
+                    title = "检查与反馈",
+                    subtitle = "5 项环境自检、写反馈、导出诊断包与实时运行日志",
                     glyphPaths = XsGlyphs.forPage("diagnose"),
                     onClick = { controller.openSubPage(SubPage.Diagnostics) },
                 )
@@ -124,7 +124,8 @@ internal fun ToolsScreen(controller: AppController) {
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        // Room for the feedback kitten above the bottom bar
+        Spacer(modifier = Modifier.height(40.dp))
     }
 }
 
@@ -171,7 +172,7 @@ internal fun DiagnosticsSubScreen(controller: AppController) {
             XsCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
                 DiagCheckRow(
                     title = "游戏客户端检测",
-                    detail = ch?.let { "${it.label} (${it.packageName}) · v${it.versionName.ifEmpty { "3.3.0" }}" } ?: "未检测到任何已安装的《吉星派对》渠道",
+                    detail = ch?.let { "${it.label} (${it.packageName}) · ${if (it.versionName.isEmpty()) "没有读到版本" else "v${it.versionName}"}" } ?: "未检测到任何已安装的《吉星派对》渠道",
                     ok = ch != null,
                     actionLabel = "重扫",
                     onAction = { controller.scanPackagesAndInspect() },
@@ -191,7 +192,7 @@ internal fun DiagnosticsSubScreen(controller: AppController) {
                         ch == null -> "未选定渠道"
                         ch.installState == "installed" -> "已安装 ${CoreRuntimeSpec.shortVersionLabel(controller.selectedInstalledCoreVersion().ifEmpty { controller.coreSpec.runtimeVersion })}"
                         ch.installState == "upgrade" -> "存在新版本可更新至 ${CoreRuntimeSpec.shortVersionLabel(controller.coreSpec.runtimeVersion)}"
-                        else -> "当前为官方纯净原版（按需安装）"
+                        else -> HelpText.coreStateText(ch.installState)
                     },
                     ok = ch?.installState == "installed",
                     actionLabel = if (ch?.installState == "upgrade") "升级" else "检查",
@@ -219,25 +220,7 @@ internal fun DiagnosticsSubScreen(controller: AppController) {
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            XsButton(
-                text = "复制诊断报告",
-                onClick = { controller.copyDiagnosticLogToClipboard() },
-                style = XsButtonStyle.Primary,
-                compact = true,
-                modifier = Modifier.weight(1f),
-            )
-            XsButton(
-                text = "导出日志文件",
-                onClick = { controller.exportDiagnosticLog() },
-                style = XsButtonStyle.Outline,
-                compact = true,
-                modifier = Modifier.weight(1f),
-            )
-        }
+        HelpSection(controller)
 
         // Reuse live monospace log terminal
         controller.logExpanded = true
