@@ -111,4 +111,46 @@ public class CustomizeEngineTest {
         assertEquals(72L, MiniJson.longField(hud, "customHudOpacity", 0L));
         assertEquals(1, MiniJson.listField(resp, "fontFiles").size());
     }
+
+    @Test
+    public void cardArtImportSaveDeleteAndSecurityWorkAtomically() throws Exception {
+        File filesRoot = tmp.newFolder("files_cardart");
+        InstallerEngine engine = new InstallerEngine();
+
+        Map<String, Object> badTrav = MiniJson.parseObject(engine.importCustomizeFileForRoot(
+                filesRoot, "cardart", "../hack.png",
+                new ByteArrayInputStream(new byte[] { 1, 2, 3 })));
+        assertFalse(badTrav.containsKey("ok"));
+
+        Map<String, Object> badExt = MiniJson.parseObject(engine.importCustomizeFileForRoot(
+                filesRoot, "cardart", "script.sh",
+                new ByteArrayInputStream(new byte[] { 1, 2, 3 })));
+        assertFalse(badExt.containsKey("ok"));
+
+        Map<String, Object> imported = MiniJson.parseObject(engine.importCustomizeFileForRoot(
+                filesRoot, "cardart", "攻击中.png",
+                new ByteArrayInputStream("PNGDATA".getBytes(StandardCharsets.UTF_8))));
+        assertEquals(Boolean.TRUE, imported.get("ok"));
+        assertTrue(new File(filesRoot, "xingshu/custom_cards/攻击中.png").isFile());
+
+        String savePayload = "{\"enabled\":true,\"cropMode\":1,\"choices\":\"UT_HandCard_10001=C:0:%E6%94%BB%E5%87%BB%E4%B8%AD.png;UT_HandCard_10002=V\"}";
+        Map<String, Object> saved = MiniJson.parseObject(
+                engine.manageCustomizeForRoot(filesRoot, "cardart_save", savePayload));
+        assertEquals(Boolean.TRUE, saved.get("ok"));
+        assertTrue(new File(filesRoot, "xingshu/custom_cards/xingshu_card_art.json").isFile());
+
+        Map<String, Object> loaded = MiniJson.parseObject(
+                engine.manageCustomizeForRoot(filesRoot, "cardart_state", "{}"));
+        Map<String, Object> cfg = MiniJson.objectField(loaded, "config");
+        assertEquals(Boolean.TRUE, cfg.get("enabled"));
+        assertEquals(1L, MiniJson.longField(cfg, "cropMode", 0L));
+        assertTrue(MiniJson.stringField(cfg, "choices").contains("UT_HandCard_10002=V"));
+        assertEquals(1, MiniJson.listField(loaded, "files").size());
+
+        Map<String, Object> deleted = MiniJson.parseObject(
+                engine.manageCustomizeForRoot(filesRoot, "cardart_delete", "{\"fileName\":\"攻击中.png\"}"));
+        assertEquals(Boolean.TRUE, deleted.get("ok"));
+        assertFalse(new File(filesRoot, "xingshu/custom_cards/攻击中.png").isFile());
+        assertEquals(0, MiniJson.listField(deleted, "files").size());
+    }
 }

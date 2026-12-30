@@ -494,6 +494,21 @@ final class CoreRuntimeSpec {
         }
     }
 
+    static String shortVersionLabel(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        if (s.isEmpty()) return "";
+        int previewIdx = s.indexOf("preview");
+        if (previewIdx >= 0) {
+            return s.substring(previewIdx);
+        }
+        int rIdx = s.indexOf("-r");
+        if (rIdx >= 0 && rIdx + 1 < s.length()) {
+            return s.substring(rIdx + 1);
+        }
+        return s;
+    }
+
     static String readUtf8File(File file, int maxBytes) throws IOException {
         try (FileInputStream in = new FileInputStream(file)) {
             return readStreamUtf8(in, maxBytes);
