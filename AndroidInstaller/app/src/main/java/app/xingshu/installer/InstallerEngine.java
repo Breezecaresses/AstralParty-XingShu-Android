@@ -770,9 +770,12 @@ final class InstallerEngine {
 
     private static final int MAX_MOD_ENTRIES = 4000;
     private static final int MAX_PLUGIN_ENTRIES = 256;
+    private static final int MAX_SKIN_PACK_ENTRIES = 1200;
     private static final long MAX_MOD_UNPACKED_BYTES = 1024L * 1024L * 1024L;
     private static final long MAX_PLUGIN_UNPACKED_BYTES = 256L * 1024L * 1024L;
+    private static final long MAX_SKIN_PACK_UNPACKED_BYTES = 512L * 1024L * 1024L;
     private static final long MAX_SINGLE_PLUGIN_DLL_BYTES = 16L * 1024L * 1024L;
+    private static final long MAX_SINGLE_SKIN_FILE_BYTES = 128L * 1024L * 1024L;
     private static final long MAX_SINGLE_MOD_BUNDLE_BYTES = 256L * 1024L * 1024L;
     private static final Pattern XSPKG_MODULE_TARGET_PATTERN = Pattern.compile(
         "^xingshu/plugins/xingshu\\.launcher\\.[a-z0-9-]{1,64}\\.module$"
@@ -810,6 +813,11 @@ final class InstallerEngine {
         ".dll", ".mp3", ".ogg", ".wav", ".m4a", ".flac",
         ".png", ".jpg", ".jpeg", ".webp",
         ".json", ".txt", ".ini", ".cfg", ".xml", ".bytes", ".ttf", ".otf", ".md"
+    )));
+    private static final Set<String> ALLOWED_SKIN_PACK_EXTS = Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
+        ".json", ".png", ".jpg", ".jpeg", ".webp",
+        ".wav", ".ogg", ".mp3", ".m4a", ".flac",
+        ".usm", ".mp4", ".txt", ".md"
     )));
     private static final Set<String> FORBIDDEN_PLUGIN_EXTS = Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
         ".exe", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jse", ".wsf",
@@ -1150,6 +1158,168 @@ final class InstallerEngine {
                 return MiniJson.stringify(resp);
             }
 
+            // XingShu Fine Skin Pack archive (skin.json or manifest.json + content.json -> xingshu/skins/<PackDir>/)
+            Map<String, String> skinEntryNames;
+            try (ZipFile skinScanZip = openModZip(stagedZip)) {
+                skinEntryNames = collectSkinPackArchiveEntries(skinScanZip, modId);
+            }
+            if (!skinEntryNames.isEmpty() || "skin_pack".equalsIgnoreCase(requestedKind)) {
+                if (skinEntryNames.isEmpty()) {
+                    throw new IOException("压缩包中未检测到有效的精细皮肤包清单（skin.json 或 content.json）");
+                }
+
+                File existingSkinReceipt = new File(receiptsDir, modId + ".json");
+                Set<String> prevSkinFiles = new LinkedHashSet<>();
+                if (existingSkinReceipt.isFile()) {
+                    try {
+                        Map<String, Object> oldRec = MiniJson.parseObject(readUtf8File(existingSkinReceipt, 2 * 1024 * 1024));
+                        if ("skin_pack".equalsIgnoreCase(MiniJson.stringField(oldRec, "installKind"))) {
+                            Object rawPrev = oldRec.get("files");
+                            if (rawPrev instanceof List<?>) {
+                                for (Object rf : (List<?>) rawPrev) {
+                                    String safe = sanitizeSkinPackRelative(rf == null ? "" : String.valueOf(rf).replace('\\', '/'));
+                                    if (safe != null) prevSkinFiles.add(safe);
+                                }
+                            }
+                        }
+                    } catch (Exception ignored) { }
+                }
+
+                Map<String, String> otherSkinOwners = collectActiveSkinPackOwners(receiptsDir, modId);
+                for (String rel : skinEntryNames.keySet()) {
+                    String owner = otherSkinOwners.get(rel.toLowerCase(Locale.ROOT));
+                    if (owner != null) {
+                        throw new IOException("目标皮肤文件与已安装皮肤包「" + owner + "」冲突（" + rel + "），请先卸载冲突项。");
+                    }
+                }
+
+                stagingDir = new File(new File(backups, "mod-staging"), modId + "-skin-" + System.nanoTime());
+                if (!stagingDir.isDirectory() && !stagingDir.mkdirs()) {
+                    throw new IOException("无法创建皮肤包临时校验目录");
+                }
+
+                File skinsDir = new File(filesRoot, "xingshu/skins");
+                if (!skinsDir.isDirectory() && !skinsDir.mkdirs()) {
+                    throw new IOException("无法创建游戏精细皮肤目录：" + skinsDir.getAbsolutePath());
+                }
+                ensureWorldReadableTreeUpTo(skinsDir, filesRoot);
+                String canonSkinsRoot = skinsDir.getCanonicalPath() + File.separator;
+
+                List<Map.Entry<String, File>> stagedSkinFiles = new ArrayList<>(skinEntryNames.size());
+                long totalSkinBytes = 0L;
+                byte[] buf = new byte[65536];
+                try (ZipFile zip = openModZip(stagedZip)) {
+                    int idx = 0;
+                    for (Map.Entry<String, String> se : skinEntryNames.entrySet()) {
+                        String rel = se.getKey();
+                        ZipEntry ze = zip.getEntry(se.getValue());
+                        if (ze == null || ze.isDirectory()) {
+                            throw new IOException("压缩包缺少皮肤文件：" + se.getValue());
+                        }
+                        File target = new File(skinsDir, rel).getCanonicalFile();
+                        if (!target.getPath().startsWith(canonSkinsRoot)) {
+                            throw new SecurityException("拦截越界皮肤路径：" + se.getValue());
+                        }
+                        File stagedFile = new File(stagingDir, "skin_" + (idx++) + ".bin");
+                        long entryBytes = 0L;
+                        try (InputStream in = zip.getInputStream(ze);
+                             FileOutputStream out = new FileOutputStream(stagedFile)) {
+                            int n;
+                            while ((n = in.read(buf)) != -1) {
+                                entryBytes += n;
+                                totalSkinBytes += n;
+                                if (entryBytes > MAX_SINGLE_SKIN_FILE_BYTES) {
+                                    throw new IOException("单个皮肤文件超过 128 MB 上限：" + rel);
+                                }
+                                if (totalSkinBytes > MAX_SKIN_PACK_UNPACKED_BYTES) {
+                                    throw new IOException("皮肤包解压总大小超出 512 MB 安全上限");
+                                }
+                                out.write(buf, 0, n);
+                            }
+                            out.flush();
+                            try { out.getFD().sync(); } catch (IOException ignored) { }
+                        }
+                        stagedSkinFiles.add(new java.util.AbstractMap.SimpleEntry<>(rel, stagedFile));
+                    }
+                }
+
+                List<String> installedSkinRels = new ArrayList<>(stagedSkinFiles.size());
+                List<AppliedBundleRollback> skinRollbacks = new ArrayList<>();
+                try {
+                    int rbIdx = 0;
+                    for (Map.Entry<String, File> item : stagedSkinFiles) {
+                        String rel = item.getKey();
+                        File target = new File(skinsDir, rel).getCanonicalFile();
+                        boolean existed = target.isFile();
+                        File rbFile = null;
+                        if (existed) {
+                            rbFile = new File(stagingDir, "srb_" + (rbIdx++) + ".bin");
+                            copy(target, rbFile);
+                        } else {
+                            File parent = target.getParentFile();
+                            if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+                                throw new IOException("无法创建皮肤子目录：" + parent.getAbsolutePath());
+                            }
+                            ensureWorldReadableTreeUpTo(parent, filesRoot);
+                        }
+                        copy(item.getValue(), target);
+                        ensureWorldReadableWritableFile(target);
+                        skinRollbacks.add(new AppliedBundleRollback(target, rbFile, existed, null));
+                        installedSkinRels.add(rel);
+                    }
+                } catch (Exception applyErr) {
+                    for (int i = skinRollbacks.size() - 1; i >= 0; i--) {
+                        AppliedBundleRollback rb = skinRollbacks.get(i);
+                        try {
+                            if (rb.existedBeforeWrite && rb.rollbackFile != null && rb.rollbackFile.isFile()) {
+                                copy(rb.rollbackFile, rb.target);
+                            } else if (!rb.existedBeforeWrite && rb.target.isFile()) {
+                                rb.target.delete();
+                            }
+                        } catch (Exception ignored) { }
+                    }
+                    throw applyErr;
+                }
+
+                if (!prevSkinFiles.isEmpty()) {
+                    Set<String> newRelLower = new LinkedHashSet<>();
+                    for (String nr : installedSkinRels) newRelLower.add(nr.toLowerCase(Locale.ROOT));
+                    for (String oldRel : prevSkinFiles) {
+                        String lowerOld = oldRel.toLowerCase(Locale.ROOT);
+                        if (newRelLower.contains(lowerOld) || otherSkinOwners.containsKey(lowerOld)) continue;
+                        File oldDisk = new File(skinsDir, oldRel).getCanonicalFile();
+                        if (oldDisk.getPath().startsWith(canonSkinsRoot)) {
+                            if (oldDisk.isFile()) oldDisk.delete();
+                            pruneEmptyDirsUpTo(oldDisk.getParentFile(), skinsDir);
+                        }
+                    }
+                }
+
+                Map<String, Object> receipt = new LinkedHashMap<>();
+                receipt.put("id", modId);
+                receipt.put("name", MiniJson.stringField(metaMap, "name"));
+                receipt.put("version", MiniJson.stringField(metaMap, "version"));
+                receipt.put("sha256", expectedSha);
+                receipt.put("installKind", "skin_pack");
+                receipt.put("installedAt", System.currentTimeMillis());
+                receipt.put("files", installedSkinRels);
+                receipt.put("modImgCount", 0);
+                receipt.put("bundleCount", 0);
+                receipt.put("pluginCount", 0);
+                writeTextFileAtomic(existingSkinReceipt, MiniJson.stringify(receipt));
+
+                Map<String, Object> resp = new LinkedHashMap<>();
+                resp.put("ok", Boolean.TRUE);
+                resp.put("modId", modId);
+                resp.put("installKind", "skin_pack");
+                resp.put("fileCount", installedSkinRels.size());
+                resp.put("modImgCount", 0);
+                resp.put("bundleCount", 0);
+                resp.put("pluginCount", 0);
+                resp.put("modImgDir", skinsDir.getAbsolutePath());
+                return MiniJson.stringify(resp);
+            }
+
             // Scan ZIP once for both modimg/*.png and com.unity.addressables/AssetBundles/<group>/<hash>/__data
             List<Map.Entry<String, String>> modImgEntryNames = new ArrayList<>();
             Map<String, String> bundleEntryNames = new LinkedHashMap<>();
@@ -1468,6 +1638,7 @@ final class InstallerEngine {
         try {
             File modImgDir = new File(filesRoot, "modimg");
             File pluginsDir = new File(filesRoot, "xingshu/plugins");
+            File skinsDir = new File(filesRoot, "xingshu/skins");
             File receiptsDir = new File(backups, "mods");
 
             List<Map<String, Object>> mods = new ArrayList<>();
@@ -1485,8 +1656,9 @@ final class InstallerEngine {
                             String kind = MiniJson.stringField(rec, "installKind");
                             boolean isXspkg = "xspkg".equalsIgnoreCase(kind);
                             boolean isPluginMod = "plugin_mod".equalsIgnoreCase(kind);
-                            List<ModBundleRecord> bundleRecs = (isXspkg || isPluginMod) ? Collections.emptyList() : parseReceiptBundleRecords(rec);
-                            boolean isBundleMod = !isXspkg && !isPluginMod && ("bundle_mod".equalsIgnoreCase(kind) || !bundleRecs.isEmpty());
+                            boolean isSkinPack = "skin_pack".equalsIgnoreCase(kind);
+                            List<ModBundleRecord> bundleRecs = (isXspkg || isPluginMod || isSkinPack) ? Collections.emptyList() : parseReceiptBundleRecords(rec);
+                            boolean isBundleMod = !isXspkg && !isPluginMod && !isSkinPack && ("bundle_mod".equalsIgnoreCase(kind) || !bundleRecs.isEmpty());
 
                             int modImgDeclared = 0;
                             int modImgPresent = 0;
@@ -1509,6 +1681,11 @@ final class InstallerEngine {
                                             if (new File(pluginsDir, safePlug).isFile()) {
                                                 modImgPresent++;
                                             }
+                                        }
+                                    } else if (isSkinPack) {
+                                        String safeSkin = sanitizeSkinPackRelative(rel);
+                                        if (safeSkin != null && new File(skinsDir, safeSkin).isFile()) {
+                                            modImgPresent++;
                                         }
                                     } else {
                                         String safeMod = sanitizeModImgRelative(rel);
@@ -1537,10 +1714,10 @@ final class InstallerEngine {
                             summary.put("name", MiniJson.stringField(rec, "name"));
                             summary.put("version", MiniJson.stringField(rec, "version"));
                             summary.put("sha256", MiniJson.stringField(rec, "sha256"));
-                            summary.put("installKind", isXspkg ? "xspkg" : (isPluginMod ? "plugin_mod" : (isBundleMod ? "bundle_mod" : "modimg")));
+                            summary.put("installKind", isXspkg ? "xspkg" : (isPluginMod ? "plugin_mod" : (isSkinPack ? "skin_pack" : (isBundleMod ? "bundle_mod" : "modimg"))));
                             summary.put("declaredCount", modImgDeclared + bundleDeclared);
                             summary.put("presentCount", modImgPresent + bundlePresent);
-                            summary.put("modImgCount", (isXspkg || isPluginMod) ? 0 : modImgDeclared);
+                            summary.put("modImgCount", (isXspkg || isPluginMod || isSkinPack) ? 0 : modImgDeclared);
                             summary.put("bundleCount", bundleDeclared);
                             summary.put("pluginCount", isPluginMod ? pluginDllCount : 0);
                             mods.add(summary);
@@ -1608,7 +1785,8 @@ final class InstallerEngine {
             String kind = MiniJson.stringField(rec, "installKind");
             boolean isXspkg = "xspkg".equalsIgnoreCase(kind);
             boolean isPluginMod = "plugin_mod".equalsIgnoreCase(kind);
-            List<ModBundleRecord> bundleRecs = (isXspkg || isPluginMod) ? Collections.emptyList() : parseReceiptBundleRecords(rec);
+            boolean isSkinPack = "skin_pack".equalsIgnoreCase(kind);
+            List<ModBundleRecord> bundleRecs = (isXspkg || isPluginMod || isSkinPack) ? Collections.emptyList() : parseReceiptBundleRecords(rec);
             if (!bundleRecs.isEmpty() && gameRunning) {
                 throw new IOException("游戏仍在运行，请先彻底退出游戏后再卸载含模型/动画的整合包。");
             }
@@ -1644,15 +1822,17 @@ final class InstallerEngine {
                         String oKind = MiniJson.stringField(oRec, "installKind");
                         boolean oXspkg = "xspkg".equalsIgnoreCase(oKind);
                         boolean oPlugin = "plugin_mod".equalsIgnoreCase(oKind);
-                        if (oXspkg != isXspkg || oPlugin != isPluginMod) continue;
+                        boolean oSkin = "skin_pack".equalsIgnoreCase(oKind);
+                        if (oXspkg != isXspkg || oPlugin != isPluginMod || oSkin != isSkinPack) continue;
                         Object oFiles = oRec.get("files");
                         if (oFiles instanceof List<?>) {
                             for (Object rf : (List<?>) oFiles) {
                                 String raw = rf == null ? "" : String.valueOf(rf).replace('\\', '/');
                                 String safe = isXspkg
                                     ? (isSafeXspkgTarget(raw) ? raw : null)
-                                    : (isPluginMod ? sanitizePluginRelative(raw) : sanitizeModImgRelative(raw));
-                                if (safe != null) keepByOthers.add(isPluginMod ? safe.toLowerCase(Locale.ROOT) : safe);
+                                    : (isPluginMod ? sanitizePluginRelative(raw)
+                                        : (isSkinPack ? sanitizeSkinPackRelative(raw) : sanitizeModImgRelative(raw)));
+                                if (safe != null) keepByOthers.add((isPluginMod || isSkinPack) ? safe.toLowerCase(Locale.ROOT) : safe);
                             }
                         }
                     } catch (Exception ignoredEx) { }
@@ -1662,15 +1842,17 @@ final class InstallerEngine {
             Object rawFiles = rec.get("files");
             int removed = 0;
             File pluginsDir = new File(filesRoot, "xingshu/plugins");
-            File baseDir = isXspkg ? filesRoot : (isPluginMod ? pluginsDir : modImgDir);
+            File skinsDir = new File(filesRoot, "xingshu/skins");
+            File baseDir = isXspkg ? filesRoot : (isPluginMod ? pluginsDir : (isSkinPack ? skinsDir : modImgDir));
             if (rawFiles instanceof List<?> && baseDir.isDirectory()) {
                 String canonRoot = baseDir.getCanonicalPath() + File.separator;
                 for (Object rf : (List<?>) rawFiles) {
                     String raw = rf == null ? "" : String.valueOf(rf).replace('\\', '/');
                     String safe = isXspkg
                         ? (isSafeXspkgTarget(raw) ? raw : null)
-                        : (isPluginMod ? sanitizePluginRelative(raw) : sanitizeModImgRelative(raw));
-                    String keepKey = (safe != null && isPluginMod) ? safe.toLowerCase(Locale.ROOT) : safe;
+                        : (isPluginMod ? sanitizePluginRelative(raw)
+                            : (isSkinPack ? sanitizeSkinPackRelative(raw) : sanitizeModImgRelative(raw)));
+                    String keepKey = (safe != null && (isPluginMod || isSkinPack)) ? safe.toLowerCase(Locale.ROOT) : safe;
                     if (safe == null || keepByOthers.contains(keepKey)) continue;
                     File disk = new File(baseDir, safe).getCanonicalFile();
                     if (disk.getPath().startsWith(canonRoot)) {
@@ -1683,6 +1865,8 @@ final class InstallerEngine {
                                 if (dis.isFile()) dis.delete();
                             }
                             pruneEmptyDirsUpTo(disk.getParentFile(), pluginsDir);
+                        } else if (isSkinPack) {
+                            pruneEmptyDirsUpTo(disk.getParentFile(), skinsDir);
                         }
                     }
                 }
@@ -1692,7 +1876,7 @@ final class InstallerEngine {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("ok", Boolean.TRUE);
             out.put("modId", modId);
-            out.put("installKind", isXspkg ? "xspkg" : (isPluginMod ? "plugin_mod" : (!bundleRecs.isEmpty() ? "bundle_mod" : "modimg")));
+            out.put("installKind", isXspkg ? "xspkg" : (isPluginMod ? "plugin_mod" : (isSkinPack ? "skin_pack" : (!bundleRecs.isEmpty() ? "bundle_mod" : "modimg"))));
             out.put("removedFiles", removed);
             out.put("restoredBundles", restoredBundles);
             out.put("removedBundles", removedBundles);
@@ -2592,6 +2776,146 @@ final class InstallerEngine {
         int dot = fileName.lastIndexOf('.');
         if (dot < 0 || dot >= fileName.length() - 1) return "";
         return fileName.substring(dot).toLowerCase(Locale.ROOT);
+    }
+
+    static String sanitizeSkinPackRelative(String rel) {
+        if (rel == null || rel.isEmpty() || rel.length() > 240) return null;
+        if (rel.indexOf('\0') >= 0 || rel.indexOf(':') >= 0
+                || rel.indexOf('\r') >= 0 || rel.indexOf('\n') >= 0) {
+            return null;
+        }
+        String norm = rel.replace('\\', '/');
+        if (norm.startsWith("/") || norm.endsWith("/")) return null;
+        String[] parts = norm.split("/");
+        if (parts.length < 2 || parts.length > 6) return null;
+        for (int i = 0; i < parts.length; i++) {
+            String seg = parts[i];
+            if (seg.isEmpty() || seg.equals(".") || seg.equals("..")
+                    || seg.startsWith("._") || "__MACOSX".equalsIgnoreCase(seg)) {
+                return null;
+            }
+            if (i == 0 && (seg.startsWith(".") || "xingshu".equalsIgnoreCase(seg))) {
+                return null;
+            }
+        }
+        String leaf = parts[parts.length - 1];
+        String ext = extractLowerExtension(leaf);
+        if (ext.isEmpty() || ".dll".equals(ext) || FORBIDDEN_PLUGIN_EXTS.contains(ext) || !ALLOWED_SKIN_PACK_EXTS.contains(ext)) {
+            return null;
+        }
+        return String.join("/", parts);
+    }
+
+    static Map<String, String> collectSkinPackArchiveEntries(ZipFile zip, String modId) throws IOException {
+        List<Map.Entry<String, List<String>>> allEntries = new ArrayList<>();
+        List<List<String>> manifestDirs = new ArrayList<>();
+        Enumeration<? extends ZipEntry> scan = zip.entries();
+        int seen = 0;
+        while (scan.hasMoreElements()) {
+            seen++;
+            if (seen > MAX_MOD_ENTRIES * 2) throw new IOException("压缩包内文件过多");
+            ZipEntry entry = scan.nextElement();
+            if (entry.isDirectory()) continue;
+            String raw = entry.getName();
+            if (raw != null && (raw.contains("..") || raw.indexOf('\0') >= 0 || raw.indexOf(':') >= 0)) {
+                throw new SecurityException("拦截非法压缩包路径：" + raw);
+            }
+            List<String> segs = splitCleanZipSegments(raw);
+            if (segs == null) continue;
+            allEntries.add(new java.util.AbstractMap.SimpleEntry<>(raw, segs));
+            String leaf = segs.get(segs.size() - 1).toLowerCase(Locale.ROOT);
+            if ("skin.json".equals(leaf) || "content.json".equals(leaf)) {
+                manifestDirs.add(segs.subList(0, segs.size() - 1));
+            }
+        }
+        if (manifestDirs.isEmpty()) {
+            return Collections.emptyMap();
+        }
+
+        // Prefer shortest manifest prefix (pack root containing skin.json / content.json)
+        manifestDirs.sort((a, b) -> Integer.compare(a.size(), b.size()));
+        List<String> rootPrefix = manifestDirs.get(0);
+
+        String fallbackFolder = (modId == null ? "skin_pack" : modId).replaceAll("[^A-Za-z0-9._-]", "_");
+        while (fallbackFolder.startsWith(".")) fallbackFolder = fallbackFolder.substring(1);
+        if (fallbackFolder.isEmpty() || "xingshu".equalsIgnoreCase(fallbackFolder)) fallbackFolder = "skin_pack";
+
+        String packFolder;
+        if (rootPrefix.isEmpty()) {
+            packFolder = fallbackFolder;
+        } else {
+            String candidate = rootPrefix.get(rootPrefix.size() - 1).replaceAll("[^A-Za-z0-9._\\-\\u4e00-\\u9fa5]", "_");
+            while (candidate.startsWith(".")) candidate = candidate.substring(1);
+            packFolder = (candidate.isEmpty() || "xingshu".equalsIgnoreCase(candidate) || "skins".equalsIgnoreCase(candidate))
+                ? fallbackFolder : candidate;
+        }
+
+        Map<String, String> mapped = new LinkedHashMap<>();
+        Set<String> seenLower = new LinkedHashSet<>();
+        for (Map.Entry<String, List<String>> item : allEntries) {
+            String raw = item.getKey();
+            List<String> segs = item.getValue();
+            if (segs.size() <= rootPrefix.size()) continue;
+            boolean matchPrefix = true;
+            for (int i = 0; i < rootPrefix.size(); i++) {
+                if (!segs.get(i).equalsIgnoreCase(rootPrefix.get(i))) {
+                    matchPrefix = false;
+                    break;
+                }
+            }
+            if (!matchPrefix) continue;
+
+            List<String> relSegs = new ArrayList<>(1 + (segs.size() - rootPrefix.size()));
+            relSegs.add(packFolder);
+            relSegs.addAll(segs.subList(rootPrefix.size(), segs.size()));
+
+            String leaf = relSegs.get(relSegs.size() - 1);
+            String ext = extractLowerExtension(leaf);
+            if (".dll".equals(ext) || FORBIDDEN_PLUGIN_EXTS.contains(ext)) {
+                throw new SecurityException("安全拦截：精细皮肤包禁止包含可执行程序或原生库（" + leaf + "）");
+            }
+            if (!ALLOWED_SKIN_PACK_EXTS.contains(ext)) {
+                continue;
+            }
+            String rel = sanitizeSkinPackRelative(String.join("/", relSegs));
+            if (rel == null) {
+                throw new SecurityException("皮肤文件路径不符合安全规范：" + raw);
+            }
+            if (!seenLower.add(rel.toLowerCase(Locale.ROOT))) {
+                throw new IOException("皮肤压缩包内包含重复的目标文件：" + rel);
+            }
+            mapped.put(rel, raw);
+            if (mapped.size() > MAX_SKIN_PACK_ENTRIES) {
+                throw new IOException("精细皮肤包内文件数超出上限（" + MAX_SKIN_PACK_ENTRIES + "）");
+            }
+        }
+        return mapped;
+    }
+
+    private static Map<String, String> collectActiveSkinPackOwners(File receiptsDir, String excludeModId) {
+        Map<String, String> owners = new LinkedHashMap<>();
+        if (receiptsDir == null || !receiptsDir.isDirectory()) return owners;
+        File[] files = receiptsDir.listFiles();
+        if (files == null) return owners;
+        for (File f : files) {
+            if (!f.isFile() || !f.getName().endsWith(".json")) continue;
+            try {
+                Map<String, Object> rec = MiniJson.parseObject(readUtf8File(f, 2 * 1024 * 1024));
+                String id = MiniJson.stringField(rec, "id");
+                if (id.isEmpty() || id.equals(excludeModId)) continue;
+                if (!"skin_pack".equalsIgnoreCase(MiniJson.stringField(rec, "installKind"))) continue;
+                String name = MiniJson.stringField(rec, "name");
+                String label = name.isEmpty() ? id : name;
+                Object rawFiles = rec.get("files");
+                if (rawFiles instanceof List<?>) {
+                    for (Object rf : (List<?>) rawFiles) {
+                        String safe = sanitizeSkinPackRelative(rf == null ? "" : String.valueOf(rf).replace('\\', '/'));
+                        if (safe != null) owners.putIfAbsent(safe.toLowerCase(Locale.ROOT), label);
+                    }
+                }
+            } catch (Exception ignored) { }
+        }
+        return owners;
     }
 
     static String sanitizePluginRelative(String rel) {

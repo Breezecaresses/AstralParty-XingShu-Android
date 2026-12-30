@@ -41,6 +41,12 @@
         <package android:name="me.bmax.apatch" />
         <package android:name="com.topjohnwu.magisk" />
         <package android:name="com.tencent.mobileqq" />
+        <package android:name="com.oplus.appdetail" />
+        <package android:name="com.coloros.appmanager" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
     </queries>
     <application android:allowBackup="false" android:label="星枢启动器"
         android:icon="@mipmap/ic_xingshu" android:roundIcon="@mipmap/ic_xingshu" android:theme="@android:style/Theme.Material.Light.NoActionBar"
@@ -50,6 +56,7 @@
             android:exported="false" android:grantUriPermissions="true" />
         <provider android:name=".DiagnosticBundleProvider" android:authorities="${applicationId}.diagnostics"
             android:exported="false" android:grantUriPermissions="true" />
+        <receiver android:name=".UpdateInstallReceiver" android:exported="false" />
         <activity android:name=".MainActivity" android:exported="true"
             android:launchMode="singleTask"
             android:resizeableActivity="true"

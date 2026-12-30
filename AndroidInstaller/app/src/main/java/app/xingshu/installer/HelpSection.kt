@@ -122,6 +122,7 @@ internal fun BundleDialog(controller: AppController) {
     XsDialog(
         title = if (done) "诊断包已导出" else "导出诊断包",
         onDismissRequest = { bundle.close() },
+        scrollable = false,
         footer = {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                 if (done) {

@@ -642,6 +642,7 @@ private fun InstalledModCard(
     val kindLabel = when {
         entry.isXspkgModule() -> "优化模块 (.xspkg)"
         entry.isPluginMod() -> "星枢外部插件 (${maxOf(1, entry.pluginCount)} 个插件)"
+        entry.isSkinPack() -> "精细皮肤包 (${entry.declaredCount} 项)"
         entry.isBundleMod() && entry.modImgCount > 0 ->
             "全量整合包 (${entry.modImgCount} 立绘 · ${entry.bundleCount} 资源包)"
         entry.isBundleMod() -> "模型/动画包 (${entry.bundleCount} 资源包)"
@@ -678,6 +679,8 @@ private fun InstalledModCard(
                     )
                     if (entry.isPluginMod()) {
                         XsTag("含代码", tone = XsTagTone.Attention)
+                    } else if (entry.isSkinPack()) {
+                        XsTag("精细皮肤", tone = XsTagTone.CatVoice)
                     }
                     if (hasUpdate && workshopMod != null) {
                         XsTag("可更新 v${workshopMod.version}", tone = XsTagTone.Attention)

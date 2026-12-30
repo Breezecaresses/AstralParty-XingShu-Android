@@ -711,6 +711,7 @@ private fun MyModsListPane(
                                     append(
                                         when {
                                             entry.isPluginMod() -> "社区 C# 插件"
+                                            entry.isSkinPack() -> "精细皮肤包 (${entry.declaredCount} 项)"
                                             entry.isBundleMod() -> "模型/资源包 (${entry.bundleCount})"
                                             else -> "卡面/贴图包 (${entry.modImgCount} 张)"
                                         }

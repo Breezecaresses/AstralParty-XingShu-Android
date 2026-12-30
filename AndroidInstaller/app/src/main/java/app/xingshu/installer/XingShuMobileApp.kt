@@ -490,7 +490,7 @@ internal fun XingShuMobileApp(controller: AppController) {
         val upd = controller.availableUpdate
         if (controller.showUpdateModal && upd != null) {
             val verText = runCatching { upd.version() }.getOrDefault("")
-            val notesText = runCatching { upd.notes() }.getOrDefault("")
+            val notesText = formatUpdateNotesForDisplay(runCatching { upd.notes() }.getOrDefault(""))
             XsDialog(
                 title = "发现新版星枢 v$verText",
                 onDismissRequest = { if (!controller.updateDownloading) controller.showUpdateModal = false },
@@ -518,16 +518,29 @@ internal fun XingShuMobileApp(controller: AppController) {
                 },
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     XsTag("v${BuildConfig.VERSION_NAME}", tone = XsTagTone.Plain)
                     Text("→", color = xs.text3)
                     XsTag("v$verText", tone = XsTagTone.Attention)
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = "浏览器下载",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = xs.pinkText,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = !controller.updateDownloading) {
+                                controller.openUpdateInBrowser()
+                            }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                    )
                 }
                 if (notesText.isNotBlank()) {
                     Text(
-                        text = notesText.take(600),
+                        text = notesText,
                         style = MaterialTheme.typography.bodySmall,
                         color = xs.text2,
                     )
@@ -2049,4 +2062,32 @@ private fun XingShuBottomNavBar(
             }
         }
     }
+}
+
+internal fun formatUpdateNotesForDisplay(raw: String): String {
+    if (raw.isBlank()) return ""
+    val out = StringBuilder()
+    var prevBlank = false
+    for (orig in raw.replace("\r\n", "\n").split('\n')) {
+        val trimmed = orig.trim()
+        if (trimmed.isEmpty()) {
+            if (out.isNotEmpty() && !prevBlank) {
+                out.append('\n')
+                prevBlank = true
+            }
+            continue
+        }
+        val clean = trimmed
+            .replace(Regex("^#{1,6}\\s+"), "")
+            .replace(Regex("^>\\s*"), "")
+            .replace(Regex("^-\\s+"), "• ")
+            .replace("**", "")
+            .replace("`", "")
+            .trim()
+        if (clean.isEmpty()) continue
+        if (out.isNotEmpty()) out.append('\n')
+        out.append(clean)
+        prevBlank = false
+    }
+    return out.toString().trim().take(4000)
 }

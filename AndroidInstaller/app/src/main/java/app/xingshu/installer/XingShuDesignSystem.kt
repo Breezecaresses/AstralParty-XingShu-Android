@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,9 +40,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
@@ -79,6 +82,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -1150,18 +1154,22 @@ fun XsDialog(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     maxWidth: Dp = 560.dp,
+    scrollable: Boolean = true,
     footer: @Composable () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val xs = XsPalette
+    val maxDialogHeight = (LocalConfiguration.current.screenHeightDp * 0.86f).dp.coerceAtLeast(300.dp)
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
             modifier = modifier
+                .imePadding()
                 .padding(horizontal = 20.dp, vertical = 16.dp)
                 .widthIn(max = maxWidth)
+                .heightIn(max = maxDialogHeight)
                 .fillMaxWidth(),
             shape = RoundedCornerShape(22.dp),
             color = xs.surface,
@@ -1181,8 +1189,18 @@ fun XsDialog(
                     style = MaterialTheme.typography.headlineSmall,
                     color = xs.text,
                 )
+                val bodyModifier = if (scrollable) {
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                }
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = bodyModifier,
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     content = content,
                 )

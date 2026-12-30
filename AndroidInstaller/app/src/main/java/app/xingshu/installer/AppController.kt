@@ -1,6 +1,7 @@
 package app.xingshu.installer
 
 import android.app.Activity
+import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
@@ -8,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.SharedPreferences
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -87,6 +89,7 @@ data class InstalledModEntry(
     fun isXspkgModule(): Boolean = installKind.equals("xspkg", ignoreCase = true)
     fun isBundleMod(): Boolean = installKind.equals("bundle_mod", ignoreCase = true) || bundleCount > 0
     fun isPluginMod(): Boolean = installKind.equals("plugin_mod", ignoreCase = true) || pluginCount > 0
+    fun isSkinPack(): Boolean = installKind.equals("skin_pack", ignoreCase = true)
 }
 
 data class RuntimeProgressState(
@@ -2558,6 +2561,8 @@ internal class AppController(private val activity: Activity) {
                         val detail = when {
                             installedKind.equals("plugin_mod", ignoreCase = true) || pluginCount > 0L ->
                                 "已写入星枢外部插件目录（$pluginCount 个插件 · 共 $fileCount 项，重启游戏生效）"
+                            installedKind.equals("skin_pack", ignoreCase = true) ->
+                                "已写入星枢精细皮肤目录（共 $fileCount 项，进游戏立绘/小人自动生效）"
                             bundleCount > 0L && modImgCount > 0L ->
                                 "写入 $modImgCount 张立绘 + $bundleCount 个资源包"
                             bundleCount > 0L ->
@@ -4863,6 +4868,16 @@ internal class AppController(private val activity: Activity) {
         }
     }
 
+    fun openUpdateInBrowser() {
+        val upd = availableUpdate ?: return
+        val url = runCatching {
+            val tag = upd.manifest.getString("tag")
+            val asset = upd.manifest.getJSONObject("android").getString("asset")
+            ReleaseUpdates.cdnAssetUrl(tag, asset)
+        }.getOrElse { ReleaseUpdates.RELEASES }
+        openExternalBrowser(url)
+    }
+
     private fun requestInstallPendingUpdateApk() {
         val apk = File(appContext.cacheDir, "update.apk")
         val upd = availableUpdate ?: return
@@ -4880,14 +4895,122 @@ internal class AppController(private val activity: Activity) {
                 toast("请先在系统设置中授予安装应用权限。")
                 return
             }
-            val uri = Uri.parse("content://${BuildConfig.APPLICATION_ID}.update/update.apk")
-            activity.startActivity(
-                Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(uri, "application/vnd.android.package-archive")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
+            installUpdateApkViaPackageInstaller(apk)
         } catch (e: Exception) {
             toast("未能拉起系统安装界面：${e.message}")
+        }
+    }
+
+    private fun installUpdateApkViaPackageInstaller(apk: File) {
+        UpdateInstallReceiver.bindHost(
+            activity,
+            object : UpdateInstallReceiver.Listener {
+                override fun onInstallSucceeded() {
+                    toast("星枢启动器已更新完成。")
+                }
+
+                override fun onInstallCancelled() {
+                    LauncherLogStore.record("[update] User cancelled system PackageInstaller session")
+                }
+
+                override fun onInstallFailed(status: Int, message: String) {
+                    LauncherLogStore.record("[update] PackageInstaller session failed status=$status msg=$message; falling back to ACTION_VIEW")
+                    if (!launchUpdateApkViaIntent(showFailureToast = false)) {
+                        val hint = if (message.isNotBlank()) "（$message）" else ""
+                        toast("系统安装未能完成$hint，可在更新弹窗点「浏览器下载」手动覆盖安装。")
+                    }
+                }
+            },
+        )
+        updateWorker.execute {
+            var session: PackageInstaller.Session? = null
+            var sessionId = -1
+            try {
+                val installer = appContext.packageManager.packageInstaller
+                runCatching {
+                    for (info in installer.mySessions) {
+                        if (info.installerPackageName == appContext.packageName) {
+                            runCatching { installer.abandonSession(info.sessionId) }
+                        }
+                    }
+                }
+                val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+                    setSize(apk.length())
+                    setAppPackageName(BuildConfig.APPLICATION_ID)
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        setInstallReason(PackageManager.INSTALL_REASON_USER)
+                    }
+                }
+                sessionId = installer.createSession(params)
+                session = installer.openSession(sessionId)
+                FileInputStream(apk).use { input ->
+                    session.openWrite("base.apk", 0L, apk.length()).use { out ->
+                        val buf = ByteArray(65536)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n == -1) break
+                            out.write(buf, 0, n)
+                        }
+                        session.fsync(out)
+                    }
+                }
+                val callbackIntent = Intent(appContext, UpdateInstallReceiver::class.java).apply {
+                    action = "${BuildConfig.APPLICATION_ID}.UPDATE_INSTALL_RESULT"
+                }
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+                val pending = PendingIntent.getBroadcast(appContext, sessionId, callbackIntent, flags)
+                session.commit(pending.intentSender)
+                session.close()
+                session = null
+            } catch (e: Exception) {
+                runCatching { session?.abandon() }
+                runCatching { session?.close() }
+                if (sessionId >= 0) {
+                    runCatching { appContext.packageManager.packageInstaller.abandonSession(sessionId) }
+                }
+                LauncherLogStore.record("[update] PackageInstaller staging failed: ${e.message}; falling back to ACTION_VIEW")
+                activity.runOnUiThread {
+                    if (!disposed) launchUpdateApkViaIntent(showFailureToast = true)
+                }
+            }
+        }
+    }
+
+    private fun launchUpdateApkViaIntent(showFailureToast: Boolean): Boolean {
+        val uri = Uri.parse("content://${BuildConfig.APPLICATION_ID}.update/XingShu-Installer.apk")
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            clipData = ClipData.newRawUri("XingShu-Installer.apk", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val grantTargets = linkedSetOf(
+            "com.oplus.appdetail",
+            "com.coloros.appmanager",
+            "com.android.packageinstaller",
+            "com.google.android.packageinstaller",
+            "com.miui.packageinstaller",
+        )
+        runCatching {
+            val resolved = appContext.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            for (ri in resolved) {
+                val pkg = ri.activityInfo?.packageName
+                if (!pkg.isNullOrBlank()) grantTargets.add(pkg)
+            }
+        }
+        for (pkg in grantTargets) {
+            runCatching {
+                appContext.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+        return try {
+            activity.startActivity(intent)
+            true
+        } catch (e: Exception) {
+            if (showFailureToast) {
+                toast("未能拉起系统安装界面：${e.message}，请点「浏览器下载」手动安装。")
+            }
+            false
         }
     }
 

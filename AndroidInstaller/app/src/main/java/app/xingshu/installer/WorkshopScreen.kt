@@ -435,6 +435,7 @@ internal fun WorkshopScreen(
         XsDialog(
             title = activeDetailMod.name,
             maxWidth = 640.dp,
+            scrollable = false,
             onDismissRequest = { controller.workshopDetailMod = null },
             footer = {
                 Row(
@@ -482,7 +483,7 @@ internal fun WorkshopScreen(
         ) {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 460.dp)
+                    .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.54f).dp.coerceIn(180.dp, 460.dp))
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
