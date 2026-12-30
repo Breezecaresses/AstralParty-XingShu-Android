@@ -60,9 +60,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private val exportLogFile = registerForActivityResult(
-        ActivityResultContracts.CreateDocument("text/plain")
+        ActivityResultContracts.CreateDocument(DiagnosticBundle.MIME)
     ) { uri ->
-        if (uri != null) controller.writeDiagnosticLogToUri(uri)
+        if (uri != null) controller.help.writeBundleTo(uri)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -98,7 +98,10 @@ class MainActivity : ComponentActivity() {
                 requestVpnCapture.launch(vpnIntent)
             }
         }
-        controller.initialize(intent)
+        // A window the system rebuilt, or one reopened from the recent apps, still carries the link it was
+        // once started with. New links arrive through onNewIntent.
+        val old = savedInstanceState != null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        controller.initialize(if (old) null else intent)
 
         setContent {
             XingShuMobileApp(controller = controller)

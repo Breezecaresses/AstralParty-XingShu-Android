@@ -104,8 +104,8 @@ internal fun HomeScreen(
             HomeCareerCard(controller = controller, onOpenData = onOpenData)
         }
 
-        // Extra breathing room so content scrolls cleanly above the persistent dark Launch Dock
-        Spacer(modifier = Modifier.height(24.dp))
+        // Extra breathing room so content scrolls cleanly above the persistent dark Launch Dock and its kitten
+        Spacer(modifier = Modifier.height(40.dp))
     }
 }
 
@@ -113,41 +113,22 @@ internal fun HomeScreen(
 private fun HomeHeroStatement(controller: AppController) {
     val xs = XsPalette
     val channel = controller.selectedChannel()
-    val privReady = controller.isPrivilegeReady()
-    val hasCoreUpdate = controller.hasCoreFrameworkUpdate()
-    val updatableMods = controller.workshopMods.count { controller.hasWorkshopModUpdate(it) }
-    val enabledCount = controller.currentEnabledOfficialIds().size
-
-    val headline = when {
-        controller.channels.isEmpty() -> "先安装《吉星派对》。"
-        channel?.running == true -> "游戏正在运行中。"
-        !privReady -> "可以直接启动原版游戏。"
-        hasCoreUpdate -> "星枢核心有新版本。"
-        channel?.installState == "installed" && enabledCount > 0 ->
-            "一切就绪，$enabledCount 个模组已经待命。"
-        channel?.installState == "installed" ->
-            "核心已就绪，点下面方格开启模组。"
-        controller.speedEngine.bundleState == "speed_micro" ->
-            "纯速微引擎已就绪（${String.format("%.1fx", controller.speedEngine.scale)}）。"
-        else -> "星枢核心尚未安装。"
-    }
-
-    val subline = when {
-        !privReady ->
-            "如需安装官方插件或切换 ${controller.officialModules.size} 项模组，点击右上角完成 Root / 无线调试 / Shizuku 授权。"
-        hasCoreUpdate ->
-            "目标基线 ${CoreRuntimeSpec.shortVersionLabel(controller.coreSpec.runtimeVersion)} 已就绪，可直接在下方一键升级，也可进游戏大厅内免权限热更。"
-        updatableMods > 0 ->
-            "有 $updatableMods 个已装工坊模组发布了新版本，建议更新后再启动。"
-        channel?.installState == "installed" -> {
-            val ver = CoreRuntimeSpec.shortVersionLabel(
-                controller.selectedInstalledCoreVersion().ifEmpty { controller.coreSpec.runtimeVersion }
-            )
-            "${channel.label} · 核心 $ver · 已装 ${controller.installedMods.size} 项外部资源"
-        }
-        else ->
-            "纯启动器架构：未装核心时保持官方纯净原版，需要时随时一键装入并可无损还原。"
-    }
+    val facts = controller.help.homeFacts()
+    val coreVersion = CoreRuntimeSpec.shortVersionLabel(
+        controller.selectedInstalledCoreVersion().ifEmpty { controller.coreSpec.runtimeVersion }
+    )
+    val headline = HomeText.headline(
+        facts = facts,
+        enabledMods = controller.currentEnabledOfficialIds().size,
+        speedScale = controller.speedEngine.scale.toDouble(),
+    )
+    val subline = HomeText.subline(
+        facts = facts,
+        moduleCount = controller.officialModules.size,
+        updatableMods = controller.workshopMods.count { controller.hasWorkshopModUpdate(it) },
+        target = CoreRuntimeSpec.shortVersionLabel(controller.coreSpec.runtimeVersion),
+        ready = "${channel?.label.orEmpty()} · 核心 $coreVersion · 已装 ${controller.installedMods.size} 项外部资源",
+    )
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
@@ -165,6 +146,15 @@ private fun HomeHeroStatement(controller: AppController) {
             style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
             color = xs.text3,
         )
+        if (HomeText.caseOf(facts) == HomeText.Case.GAME_AHEAD) {
+            val group = HelpText.QQ_GROUPS.first()
+            XsButton(
+                text = "复制群号，加群问进度",
+                onClick = { controller.help.copyGroup(group) },
+                style = XsButtonStyle.Outline,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
     }
 }
 
@@ -182,41 +172,43 @@ private fun HomeTodoSection(
     onOpenMods: (String) -> Unit,
 ) {
     val xs = XsPalette
-    val channel = controller.selectedChannel()
-    val privReady = controller.isPrivilegeReady()
+    val facts = controller.help.homeFacts()
     val updatableMods = controller.workshopMods.count { controller.hasWorkshopModUpdate(it) }
     val availAppUpdate = controller.availableUpdate
 
     val todos = buildList {
-        if (!privReady) {
+        for (todo in HomeText.todosOf(facts)) {
             add(
-                HomeTodoItem(
-                    title = "连接本地文件访问授权",
-                    detail = "支持 Root / 本机无线调试（免 Root）/ Shizuku，连接后即可装核心与开模组。",
-                    actionLabel = "去授权",
-                    attention = true,
-                    onAction = { controller.showConnectSheet = true },
-                )
-            )
-        } else if (controller.hasCoreFrameworkUpdate()) {
-            add(
-                HomeTodoItem(
-                    title = "更新星枢核心至 ${CoreRuntimeSpec.shortVersionLabel(controller.coreSpec.runtimeVersion)}",
-                    detail = "更新后自动保留全部模组开关与自定义外观配置。",
-                    actionLabel = "一键更新",
-                    attention = true,
-                    onAction = { controller.installOrRestoreCorePlugin(restore = false) },
-                )
-            )
-        } else if (channel != null && channel.installState != "installed" && controller.speedEngine.bundleState != "speed_micro") {
-            add(
-                HomeTodoItem(
-                    title = "安装星枢官方插件核心",
-                    detail = "启用 42 项官方模组的前置核心框架，安装前自动备份官方原版。",
-                    actionLabel = "安装核心",
-                    attention = true,
-                    onAction = { controller.installOrRestoreCorePlugin(restore = false) },
-                )
+                when (todo) {
+                    HomeText.Todo.AUTHORIZE -> HomeTodoItem(
+                        title = "连接本地文件访问授权",
+                        detail = HomeText.authorizeDetail(facts),
+                        actionLabel = "去授权",
+                        attention = true,
+                        onAction = { controller.showConnectSheet = true },
+                    )
+                    HomeText.Todo.UPGRADE -> HomeTodoItem(
+                        title = "更新星枢核心至 ${CoreRuntimeSpec.shortVersionLabel(controller.coreSpec.runtimeVersion)}",
+                        detail = "更新后自动保留全部模组开关与自定义外观配置。",
+                        actionLabel = "一键更新",
+                        attention = true,
+                        onAction = { controller.installOrRestoreCorePlugin(restore = false) },
+                    )
+                    HomeText.Todo.INSTALL -> HomeTodoItem(
+                        title = "安装星枢官方插件核心",
+                        detail = HomeText.installDetail(facts),
+                        actionLabel = "安装核心",
+                        attention = true,
+                        onAction = { controller.installOrRestoreCorePlugin(restore = false) },
+                    )
+                    HomeText.Todo.RECHECK -> HomeTodoItem(
+                        title = "重新检查游戏",
+                        detail = HomeText.recheckDetail(facts),
+                        actionLabel = "重新检查",
+                        attention = true,
+                        onAction = { controller.scanPackagesAndInspect() },
+                    )
+                }
             )
         }
 

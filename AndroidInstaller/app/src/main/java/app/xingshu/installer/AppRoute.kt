@@ -14,7 +14,9 @@ sealed class SubPage(val title: String) {
     data object Settings : SubPage("设置")
     data class GameLook(val initialTab: String = "lobbybg") : SubPage("游戏外观")
     data object SpeedEngine : SubPage("纯速微引擎")
-    data object Diagnostics : SubPage("检查问题")
+    data object Diagnostics : SubPage("检查与反馈")
+    /** Null [seed]: just open the page. Otherwise start writing with what is already known. */
+    data class Feedback(val seed: FeedbackSeed? = null) : SubPage("问题反馈")
     data object GameAccounts : SubPage("游戏账号")
     data object InstallRecords : SubPage("安装记录与备份")
     data object UiDebug : SubPage("界面与字体调试")

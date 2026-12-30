@@ -48,6 +48,8 @@
         android:supportsRtl="true">
         <provider android:name=".UpdateApkProvider" android:authorities="${applicationId}.update"
             android:exported="false" android:grantUriPermissions="true" />
+        <provider android:name=".DiagnosticBundleProvider" android:authorities="${applicationId}.diagnostics"
+            android:exported="false" android:grantUriPermissions="true" />
         <activity android:name=".MainActivity" android:exported="true"
             android:launchMode="singleTask"
             android:resizeableActivity="true"
@@ -69,6 +71,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="xingshu" android:host="mod" />
                 <data android:scheme="xingshu" android:host="open" />
+                <data android:scheme="xingshu" android:host="feedback" />
             </intent-filter>
         </activity>
         <service android:name=".ChannelPacketCaptureVpnService"

@@ -3196,6 +3196,8 @@ final class InstallerEngine {
                     return MiniJson.stringify(saveCardArtConfigMap(filesRoot, payload));
                 case "cardart_delete":
                     return MiniJson.stringify(deleteCardArtFileMap(filesRoot, payload));
+                case "diag_log":
+                    return MiniJson.stringify(DiagnosticLogs.read(filesRoot, MiniJson.stringField(payload, "name")));
                 default:
                     throw new IllegalArgumentException("未知的自定义操作：" + action);
             }
