@@ -19,8 +19,8 @@
 </p>
 
 <p align="center">
-  <a href="https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/assets/launcher-runtime/android-releases/v0.3.2/XingShu_Android_0.3.2.apk">⚡ 国内高速直链下载 v0.3.2 APK</a> ·
-  <a href="https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/assets/launcher-runtime/android-releases/v0.3.2/XingShu_Android_0.3.2.zip">国内直链整合包 ZIP</a> ·
+  <a href="https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/assets/launcher-runtime/android-releases/v0.4.0/XingShu_Android_0.4.0.apk">⚡ 国内高速直链下载 v0.4.0 APK</a> ·
+  <a href="https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/assets/launcher-runtime/android-releases/v0.4.0/XingShu_Android_0.4.0.zip">国内直链整合包 ZIP</a> ·
   <a href="https://github.com/Breezecaresses/AstralParty-XingShu-Android/releases/latest">GitHub Releases</a> ·
   <a href="https://github.com/Breezecaresses/AstralParty-XingShu">🖥️ 返回电脑端主仓库</a> ·
   <a href="https://astralparty-xingshu.lanxichaxu.cn/xingshu-hub/">🌐 在线网页工坊</a> ·
@@ -34,11 +34,11 @@
 
 ## 核心特性
 
-- **与电脑版统一「纸 / 夜」平面设计体系（UI v2）**：全面同步桌面端星枢 Hub v2 色彩令牌、矢量星枢标志、深色悬浮启动坞与 20 格进度条、官方模组快捷方格板、细线分组与方块开关/滑条。
-- **纯净启动 + 独立核心框架热更新**：不侵入修改游戏签名；接入 Root / 无线调试 ADB / Shizuku 后一键安装与校验 **`1.0.0-android-preview9.02`**，支持无损还原官方原版、跨小热修与多渠道的智能局内直连热更新，以及大厅交互式更新弹窗。
-- **38 项官方功能模块 & 手机端「格子 / 靠边」局内设置中心**：支持全部 38 项官方模块与原版立绘反和谐独立开关，内嵌深度适配安全区与触控防误触的全新双样式局内设置中心。
-- **桌面端对齐的游戏自定义工作台**：手机端「自定义」页内置 **游戏主页背景**（16:9 缩略图预览、图片/视频/USM 导入、缩放/亮度/倍速/静音与伴音调节）、**卡牌/音效/角色/资源包管理跳转**、**字体与主界面调试**，以及 Material You 色板与启动器壁纸。
-- **实时工坊与角色表情回应**：内置星枢模组工坊（适配 `.xspkg` 与 `modimg/` 贴图包）、星枢平台账号登录/注册、以及 36 位游戏角色共 436 枚贴图表情回应。
+- **电脑版星枢 Hub 1:1 移动移植架构（v0.4.0）**：完整移植桌面端「纸 / 夜」4 主标签结构（`主页 / 模组 / 数据 / 工具` + 独立二级页面栈 + 平板侧边导航轨）、全套 43 项官方实心矢量图标、常驻暗色底部启动坞与统一双账号/设置顶栏。
+- **纯净启动 + 独立核心框架热更新**：不侵入修改游戏签名；接入 Root / 无线调试 ADB / Shizuku 后一键安装与校验 **`1.0.0-android-preview9.11`**，支持无损还原官方原版、跨小热修与多渠道的智能局内直连热更新。
+- **43 项官方功能模块、极速 0ms 开关与模组方案预设**：主页固定格位模组棋盘、支持全部/已启/未启筛选与移动端口语化条列说明（含社区 PR #1 精华合并）、多套模组方案一键保存/切换与撤销；新增 `FastModuleShell` + 0ms 乐观批写队列，彻底消除旧版开关卡顿。
+- **数据中心、离线 4 册图鉴与游戏外观（自定义大厅背景 + 自定义手牌）**：内置免二次登录同步双账号的官方数据 WebView（回放分析 / 全服统计 / 玩家战绩 UID 查询 / 星枢主页），离线 38 角色 / 79 卡牌 / 100 筹码 / 30 地图图鉴；「游戏外观」升级双标签，新增手机端完整 **自定义手牌** 编辑器与原版/自定义对比裁剪。
+- **实时工坊与角色表情回应**：内置星枢模组工坊全屏详情页（适配 `.xspkg`、社区 `.dll` 插件与 `modimg/` 贴图包）、星枢平台账号登录/注册、网页授权前台秒级同步与 436 枚角色贴图表情回应。
 
 ---
 
