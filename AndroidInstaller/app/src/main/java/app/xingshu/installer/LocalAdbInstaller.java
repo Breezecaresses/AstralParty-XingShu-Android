@@ -296,8 +296,18 @@ final class LocalAdbInstaller implements Closeable {
 
     String setOfficialModules(String packageName, String moduleIdsCsv, boolean enable, boolean remove) throws Exception {
         String pkg = GamePackageCatalog.requireValidPackageName(packageName);
-        if (moduleIdsCsv == null || !moduleIdsCsv.matches("[a-z0-9,-]{1,512}")) {
+        if (moduleIdsCsv == null || !moduleIdsCsv.matches(InstallerEngine.MODULE_IDS_PATTERN)) {
             throw new IllegalArgumentException("官方模块参数无效");
+        }
+        if (FastModuleShell.canUseFastShell(moduleIdsCsv, remove)) {
+            try {
+                String cmd = FastModuleShell.buildToggleCommand(pkg, moduleIdsCsv, enable);
+                String out = shell(cmd, 15000);
+                String fastJson = FastModuleShell.parseShellOutputToJson(out);
+                if (fastJson != null) return fastJson;
+            } catch (Exception ignored) {
+                // Fall back cleanly to full app_process engine.
+            }
         }
         String mode = remove ? "remove" : (enable ? "enable" : "disable");
         return operation("set-official-modules", pkg, mode, moduleIdsCsv);

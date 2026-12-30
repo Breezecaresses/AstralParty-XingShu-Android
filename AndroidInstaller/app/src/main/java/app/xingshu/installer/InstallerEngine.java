@@ -428,7 +428,7 @@ final class InstallerEngine {
                 + "目标位置：" + resolvedRel + "\n"
                 + "新文件 SHA256：" + expectedSha.substring(0, 16) + "…（" + written + " B）\n"
                 + "替换前备份：" + snapshot.getParent() + "\n"
-                + "如需恢复，随时可点击「还原原版」。";
+                + "如需恢复，请先安装星枢插件，再点击「还原原版」；不能安装时，请用游戏自带的功能修复资源。";
         } catch (Exception e) {
             return "未完成：" + friendly(e);
         } finally {
@@ -1733,6 +1733,8 @@ final class InstallerEngine {
     }
 
     static final String NATIVE_ANTI_CENSOR_ID = "original-artwork";
+    /** Comma separated module ids as passed to app_process; the full catalog is already longer than 512 characters. */
+    static final String MODULE_IDS_PATTERN = "[a-z0-9,-]{1,4096}";
 
     String setOfficialModules(String packageName, String moduleIdsCsv, boolean enable, boolean remove) {
         try {
@@ -1744,9 +1746,6 @@ final class InstallerEngine {
             if (!backups.isDirectory() && !backups.mkdirs()) throw new IOException("无法访问备份目录");
             try (RandomAccessFile lockFile = new RandomAccessFile(new File(backups, "install.lock"), "rw");
                  FileLock ignored = lockFile.getChannel().lock()) {
-                if (running(pkg)) {
-                    throw new IOException("游戏仍在运行，请先退出游戏再调整模组设置。");
-                }
                 File filesRoot = GamePackageCatalog.filesRoot(pkg);
                 File pluginsDir = new File(filesRoot, "xingshu/plugins");
                 File disabledDir = new File(filesRoot, ".xingshu-mods/disabled-modules");
@@ -1776,6 +1775,12 @@ final class InstallerEngine {
                     }
                 }
 
+                // Only block while game is running when mutating native UnityFS / bootstrap.apc files.
+                // Modular `.module` markers take effect on next game start (same as Desktop Hub).
+                if (touchNative && running(pkg)) {
+                    throw new IOException("游戏仍在运行，请先退出游戏再修改原版立绘反和谐设置。");
+                }
+
                 Map<String, Object> resultMap;
                 if (pluginCsv.length() > 0) {
                     String pluginResp = applyOfficialModulesToDirs(pluginsDir, disabledDir, pluginCsv.toString(), enable, remove);
@@ -1787,35 +1792,34 @@ final class InstallerEngine {
                     resultMap.put("activeModuleCount", countModuleFiles(pluginsDir));
                 }
 
-                boolean actualNativeEnabled;
+                @SuppressWarnings("unchecked")
+                Map<String, Object> modsMap = resultMap.get("officialModules") instanceof Map<?, ?>
+                    ? new LinkedHashMap<>((Map<String, Object>) resultMap.get("officialModules"))
+                    : new LinkedHashMap<String, Object>(scanOfficialModulesStatus(pluginsDir, disabledDir));
+
                 if (touchNative) {
                     boolean nextNative = enable && !remove;
+                    boolean actualNativeEnabled;
                     if (!nextNative && wipeAll && !apcFile.isFile()) {
                         actualNativeEnabled = false;
                     } else {
                         actualNativeEnabled = NativeAntiCensorCodec.applyToFile(apcFile, nextNative);
                     }
                     NativeSettingFuiPatcher.syncInFilesRoot(filesRoot, backups, nextNative);
+                    if (actualNativeEnabled) {
+                        modsMap.put(NATIVE_ANTI_CENSOR_ID, "enabled");
+                    } else {
+                        modsMap.remove(NATIVE_ANTI_CENSOR_ID);
+                    }
+                    resultMap.put("nativeAntiCensor", actualNativeEnabled);
+                    resultMap.put("nativeAntiCensorFileExists", apcFile.isFile());
+                    long baseActive = MiniJson.longField(resultMap, "activeModuleCount", countModuleFiles(pluginsDir));
+                    resultMap.put("activeModuleCount", baseActive + (actualNativeEnabled ? 1L : 0L));
                 } else {
-                    boolean apcOn = NativeAntiCensorCodec.readEnabled(apcFile);
-                    int fuiState = NativeSettingFuiPatcher.inspectInFilesRoot(filesRoot);
-                    actualNativeEnabled = apcOn && (fuiState == NativeSettingFuiPatcher.STATE_NONE || fuiState == NativeSettingFuiPatcher.STATE_VISIBLE);
-                }
-
-                @SuppressWarnings("unchecked")
-                Map<String, Object> modsMap = resultMap.get("officialModules") instanceof Map<?, ?>
-                    ? new LinkedHashMap<>((Map<String, Object>) resultMap.get("officialModules"))
-                    : new LinkedHashMap<String, Object>(scanOfficialModulesStatus(pluginsDir, disabledDir));
-                if (actualNativeEnabled) {
-                    modsMap.put(NATIVE_ANTI_CENSOR_ID, "enabled");
-                } else {
-                    modsMap.remove(NATIVE_ANTI_CENSOR_ID);
+                    // Never scan hundreds of AssetBundles just to toggle a 30-byte `.module` marker.
+                    resultMap.put("nativeAntiCensorUnchanged", Boolean.TRUE);
                 }
                 resultMap.put("officialModules", modsMap);
-                resultMap.put("nativeAntiCensor", actualNativeEnabled);
-                resultMap.put("nativeAntiCensorFileExists", apcFile.isFile());
-                long baseActive = MiniJson.longField(resultMap, "activeModuleCount", countModuleFiles(pluginsDir));
-                resultMap.put("activeModuleCount", baseActive + (actualNativeEnabled ? 1L : 0L));
                 return MiniJson.stringify(resultMap);
             }
         } catch (Exception e) {
@@ -3143,6 +3147,8 @@ final class InstallerEngine {
 
     private static final Set<String> LOBBY_BG_IMAGE_EXTS = new LinkedHashSet<>(Arrays.asList(
             ".png", ".jpg", ".jpeg", ".bmp", ".webp"));
+    private static final Set<String> CARD_ART_IMAGE_EXTS = new LinkedHashSet<>(Arrays.asList(
+            ".png", ".jpg", ".jpeg", ".webp"));
     private static final Set<String> LOBBY_BG_VIDEO_EXTS = new LinkedHashSet<>(Arrays.asList(
             ".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v", ".xsvid"));
     private static final Set<String> LOBBY_BG_USM_EXTS = new LinkedHashSet<>(Arrays.asList(
@@ -3184,6 +3190,12 @@ final class InstallerEngine {
                     return MiniJson.stringify(buildCustomizeTuningStateMap(filesRoot));
                 case "tuning_save":
                     return MiniJson.stringify(saveCustomizeTuningMap(filesRoot, payload));
+                case "cardart_state":
+                    return MiniJson.stringify(buildCardArtStateMap(filesRoot, null));
+                case "cardart_save":
+                    return MiniJson.stringify(saveCardArtConfigMap(filesRoot, payload));
+                case "cardart_delete":
+                    return MiniJson.stringify(deleteCardArtFileMap(filesRoot, payload));
                 default:
                     throw new IllegalArgumentException("未知的自定义操作：" + action);
             }
@@ -3215,6 +3227,12 @@ final class InstallerEngine {
                 }
                 destDir = new File(new File(filesRoot, "xingshu"), "fonts");
                 maxBytes = 32L * 1024L * 1024L;
+            } else if ("cardart".equals(kind)) {
+                if (!hasAllowedExtension(safeName, CARD_ART_IMAGE_EXTS)) {
+                    throw new IllegalArgumentException("不支持的手牌图片格式（仅支持 .png / .jpg / .jpeg / .webp）");
+                }
+                destDir = new File(new File(filesRoot, "xingshu"), "custom_cards");
+                maxBytes = 24L * 1024L * 1024L;
             } else {
                 throw new IllegalArgumentException("不支持的导入目标：" + kind);
             }
@@ -3267,6 +3285,8 @@ final class InstallerEngine {
             if ("lobbybg".equals(kind)) {
                 out.put("mediaKind", classifyLobbyBgMediaKind(safeName));
                 out.put("state", buildLobbyBgStateMap(filesRoot, null));
+            } else if ("cardart".equals(kind)) {
+                out.put("cardArtState", buildCardArtStateMap(filesRoot, null));
             } else {
                 out.put("tuningState", buildCustomizeTuningStateMap(filesRoot));
             }
@@ -3461,6 +3481,95 @@ final class InstallerEngine {
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("name", f.getName());
             entry.put("sizeBytes", f.length());
+            out.add(entry);
+        }
+        return out;
+    }
+
+    // ---- Custom Card Art (xingshu/custom_cards/xingshu_card_art.json) ----
+
+    private Map<String, Object> buildCardArtStateMap(File filesRoot, String deletedFile) {
+        File cardDir = new File(new File(filesRoot, "xingshu"), "custom_cards");
+        Map<String, Object> cfg = readCardArtConfigMap(cardDir);
+        List<Map<String, Object>> files = scanCardArtFiles(cardDir);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", Boolean.TRUE);
+        out.put("cardArtDir", cardDir.getAbsolutePath());
+        out.put("config", cfg);
+        out.put("files", files);
+        if (deletedFile != null && !deletedFile.isEmpty()) {
+            out.put("deletedFile", deletedFile);
+        }
+        return out;
+    }
+
+    private Map<String, Object> saveCardArtConfigMap(File filesRoot, Map<String, Object> raw) throws IOException {
+        File cardDir = new File(new File(filesRoot, "xingshu"), "custom_cards");
+        if (!cardDir.isDirectory() && !cardDir.mkdirs()) {
+            throw new IOException("无法创建自定义手牌目录：" + cardDir.getAbsolutePath());
+        }
+        Map<String, Object> normalized = normalizeCardArtConfig(raw);
+        writeTextFileAtomic(new File(cardDir, "xingshu_card_art.json"), MiniJson.stringify(normalized));
+        return buildCardArtStateMap(filesRoot, null);
+    }
+
+    private Map<String, Object> deleteCardArtFileMap(File filesRoot, Map<String, Object> payload) throws IOException {
+        String safeName = sanitizeSingleSegmentName(MiniJson.stringField(payload, "fileName"));
+        if (safeName == null || !hasAllowedExtension(safeName, CARD_ART_IMAGE_EXTS)) {
+            throw new IllegalArgumentException("要删除的手牌图片名无效");
+        }
+        File cardDir = new File(new File(filesRoot, "xingshu"), "custom_cards");
+        if (cardDir.isDirectory()) {
+            String canonRoot = cardDir.getCanonicalPath() + File.separator;
+            File target = new File(cardDir, safeName).getCanonicalFile();
+            if (!target.getPath().startsWith(canonRoot)) {
+                throw new SecurityException("拦截越界删除请求");
+            }
+            if (target.isFile() && !target.delete()) {
+                throw new IOException("无法删除手牌图片：" + safeName);
+            }
+        }
+        return buildCardArtStateMap(filesRoot, safeName);
+    }
+
+    private static Map<String, Object> readCardArtConfigMap(File cardDir) {
+        File cfgFile = new File(cardDir, "xingshu_card_art.json");
+        if (cfgFile.isFile() && cfgFile.length() > 0L && cfgFile.length() <= 512L * 1024L) {
+            try {
+                Map<String, Object> parsed = MiniJson.parseObject(readUtf8File(cfgFile, 512 * 1024));
+                return normalizeCardArtConfig(parsed);
+            } catch (Exception ignored) { }
+        }
+        return normalizeCardArtConfig(Collections.emptyMap());
+    }
+
+    private static Map<String, Object> normalizeCardArtConfig(Map<String, Object> raw) {
+        long cropMode = MiniJson.longField(raw, "cropMode", 0L);
+        if (cropMode != 1L) cropMode = 0L;
+        String choices = MiniJson.stringField(raw, "choices");
+        if (choices.length() > 128 * 1024) {
+            choices = choices.substring(0, 128 * 1024);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("enabled", MiniJson.boolField(raw, "enabled", true));
+        out.put("cropMode", cropMode);
+        out.put("choices", choices);
+        out.put("updatedAt", System.currentTimeMillis());
+        return out;
+    }
+
+    private static List<Map<String, Object>> scanCardArtFiles(File cardDir) {
+        if (cardDir == null || !cardDir.isDirectory()) return Collections.emptyList();
+        File[] children = cardDir.listFiles();
+        if (children == null || children.length == 0) return Collections.emptyList();
+        Arrays.sort(children, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (File f : children) {
+            if (!f.isFile() || !hasAllowedExtension(f.getName(), CARD_ART_IMAGE_EXTS)) continue;
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("name", f.getName());
+            entry.put("sizeBytes", f.length());
+            entry.put("modifiedAt", f.lastModified());
             out.add(entry);
         }
         return out;

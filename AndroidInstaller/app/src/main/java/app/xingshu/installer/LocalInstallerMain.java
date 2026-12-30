@@ -88,7 +88,7 @@ public final class LocalInstallerMain {
                     result = engine.removeModPack(packageName, args[2]);
                     break;
                 case "set-official-modules":
-                    if (args.length != 4 || !args[3].matches("[a-z0-9,-]{1,512}")) {
+                    if (args.length != 4 || !args[3].matches(InstallerEngine.MODULE_IDS_PATTERN)) {
                         throw new IllegalArgumentException("官方模块参数无效");
                     }
                     String mode = args[2];

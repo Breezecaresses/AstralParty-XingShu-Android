@@ -537,8 +537,35 @@ final class NativeSettingFuiPatcher {
     }
 
     private static List<BundleEntry> discoverSettingBundles(File filesRoot) {
-        List<BundleEntry> hits = new ArrayList<>();
         File abRoot = new File(filesRoot, "com.unity.addressables/AssetBundles");
+        File indexCache = new File(filesRoot, ".xingshu-mods/setting-fui.paths");
+
+        // Fast path: revalidate cached Setting_fui bundle path(s) (~2ms) before scanning all AssetBundles.
+        if (indexCache.isFile() && indexCache.length() > 0L && indexCache.length() < 4096L) {
+            try {
+                String cached = new String(readAllBytes(indexCache), StandardCharsets.UTF_8);
+                List<BundleEntry> verified = new ArrayList<>();
+                for (String rawLine : cached.split("[\\r\\n]+")) {
+                    String rel = rawLine.trim();
+                    if (!rel.matches("[0-9a-fA-F]{32}/[0-9a-fA-F]{32}")) continue;
+                    String[] parts = rel.split("/");
+                    File dataFile = new File(new File(new File(abRoot, parts[0]), parts[1]), "__data");
+                    if (!dataFile.isFile()) continue;
+                    long len = dataFile.length();
+                    if (len < MIN_BUNDLE_BYTES || len > MAX_BUNDLE_BYTES) continue;
+                    if (inspectBundle(readAllBytes(dataFile)) != STATE_NONE) {
+                        verified.add(new BundleEntry((parts[0] + "_" + parts[1]).toLowerCase(Locale.ROOT), dataFile));
+                    }
+                }
+                if (!verified.isEmpty()) {
+                    return verified;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        List<BundleEntry> hits = new ArrayList<>();
+        StringBuilder cacheText = new StringBuilder();
         File[] groups = abRoot.listFiles();
         if (groups == null) return hits;
         for (File groupDir : groups) {
@@ -560,9 +587,16 @@ final class NativeSettingFuiPatcher {
                     if (inspectBundle(raw) != STATE_NONE) {
                         String key = (gName + "_" + hName).toLowerCase(Locale.ROOT);
                         hits.add(new BundleEntry(key, dataFile));
+                        cacheText.append(gName).append('/').append(hName).append('\n');
                     }
                 } catch (Exception ignored) {
                 }
+            }
+        }
+        if (!hits.isEmpty()) {
+            try {
+                writeAtomic(indexCache, cacheText.toString().getBytes(StandardCharsets.UTF_8));
+            } catch (Exception ignored) {
             }
         }
         return hits;
