@@ -32,6 +32,7 @@ object ModCatalogMeta {
         "player-star-buffs" to ModuleCopy(Group.INFO, "角色Buff|显示", "在角色头像旁显示增益和减益状态"),
         "select-map-name" to ModuleCopy(Group.INFO, "选人地图|提示", "选人时显示本局的地图和模式"),
         "battle-profile" to ModuleCopy(Group.INFO, "局内查看|主页", "对局与选人时直接查看真人玩家个人主页，加好友、拉黑与查战绩"),
+        "mission-panel" to ModuleCopy(Group.INFO, null, "在对局菜单、建房页和房间里查看活动任务还差多少"),
 
         // 战斗推演
         "action-assist" to ModuleCopy(Group.COMBAT, null, "预览落点和路线，确认后自动前往"),
@@ -45,6 +46,7 @@ object ModCatalogMeta {
         "monster-status" to ModuleCopy(Group.COMBAT, null, "在怪物头顶显示像素头像、技能冷却、击飞奖励与反击标识"),
         "event-spawn-preview" to ModuleCopy(Group.COMBAT, "事件刷怪|预警", "标出近 2 轮由事件出现的怪物和落点"),
         "megath-damage" to ModuleCopy(Group.COMBAT, "角色伤害|理解", "计算角色技能效果和叠加伤害"),
+        "chip-price" to ModuleCopy(Group.COMBAT, null, "在棋盘的筹码商店下面标出买一枚要多少星币"),
 
         // 互动效率
         "friend-watch" to ModuleCopy(Group.UTILITY, "好友一键|观战", "从好友和房间列表直接进入观战"),

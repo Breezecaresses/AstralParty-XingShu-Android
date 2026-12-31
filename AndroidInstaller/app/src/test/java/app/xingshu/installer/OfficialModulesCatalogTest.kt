@@ -8,7 +8,7 @@ import org.junit.Test
 class OfficialModulesCatalogTest {
     @Test
     fun allOfficialModulesMatchExpectedIdsAndSafeFormat() {
-        assertEquals(43, OfficialModulesCatalog.ALL.size)
+        assertEquals(45, OfficialModulesCatalog.ALL.size)
         val expected = listOf(
             "hand-monitor",
             "hand-organizer",
@@ -52,10 +52,12 @@ class OfficialModulesCatalogTest {
             "popup-skip-boost",
             "battle-profile",
             "skip-animation",
+            "chip-price",
+            "mission-panel",
             "original-artwork",
         )
         assertEquals(expected, OfficialModulesCatalog.ALL.map { it.id })
-        assertEquals(43, OfficialModulesCatalog.ALL.map { it.id }.distinct().size)
+        assertEquals(45, OfficialModulesCatalog.ALL.map { it.id }.distinct().size)
         OfficialModulesCatalog.ALL.forEach { mod ->
             assertTrue("Unsafe id: ${mod.id}", OfficialModulesCatalog.isSafeId(mod.id))
             assertTrue(mod.name.isNotBlank())
@@ -107,14 +109,72 @@ class OfficialModulesCatalogTest {
     }
 
     @Test
+    fun resolveActiveModulesExcludesDesktopOnlyAndNonAndroidWorkshopEntries() {
+        val remote = listOf(
+            CoreRuntimeSpec.OfficialModuleSpec("chip-price", "筹码价格", "desc", "战术推演"),
+            CoreRuntimeSpec.OfficialModuleSpec("bring-to-front", "自动置前", "desktop only", "操作与画面"),
+            CoreRuntimeSpec.OfficialModuleSpec("mission-panel", "任务面板", "desc", "对局信息"),
+        )
+        val wsDesktopOnly = AndroidWorkshopClient.WorkshopMod(
+            "xingshu.launcher.bring-to-front",
+            "bring-to-front",
+            "自动置前",
+            "星枢官方",
+            "optimization",
+            "操作与画面",
+            "desktop only",
+            "1",
+            "1.0.0",
+            "v1",
+            "bring-to-front.xspkg",
+            800L,
+            "b".repeat(64),
+            "https://astralparty-xingshu.lanxichaxu.cn/api/workshop/packages/bring-to-front.xspkg",
+            "仅 PC",
+            "xspkg",
+            "",
+            "",
+            0L,
+            "",
+            true,
+        )
+        val wsNonAndroid = AndroidWorkshopClient.WorkshopMod(
+            "xingshu.launcher.pc-only-future",
+            "pc-only-future",
+            "桌面专属",
+            "星枢官方",
+            "optimization",
+            "操作与画面",
+            "pc only",
+            "1",
+            "1.0.0",
+            "v1",
+            "pc-only-future.xspkg",
+            800L,
+            "c".repeat(64),
+            "https://astralparty-xingshu.lanxichaxu.cn/api/workshop/packages/pc-only-future.xspkg",
+            "仅 PC",
+            "xspkg",
+            "",
+            "",
+            0L,
+            "",
+            false,
+        )
+        val resolved = OfficialModulesCatalog.resolveActiveModules(remote, listOf(wsDesktopOnly, wsNonAndroid))
+        assertEquals(listOf("chip-price", "mission-panel", "original-artwork"), resolved.map { it.id })
+    }
+
+    @Test
     fun csvSerializerDeduplicatesAndRejectsTraversal() {
         val fullCsv = OfficialModulesCatalog.allIdsCsv()
         assertEquals(OfficialModulesCatalog.ALL.size, fullCsv.split(",").size)
         val byId = OfficialModulesCatalog.ALL.associateBy { it.id }
         assertFalse(byId.getValue("hand-monitor").description.contains("剩余费用"))
-        assertTrue(byId.getValue("action-assist").description.contains("点一下预览、再点一下自动走到目的地"))
+        assertTrue(byId.getValue("action-assist").description.contains("点一下预览，再点一下自动走到目的地"))
         assertTrue(byId.getValue("action-assist").description.contains("命运的指引"))
-        assertTrue(byId.getValue("action-assist").description.contains("默认关闭，按 O/K 开关"))
+        assertTrue(byId.getValue("action-assist").description.contains("自动离开卡牌、筹码、糖果和植物商店"))
+        assertFalse(byId.containsKey("bring-to-front"))
         assertEquals(
             "hand-monitor,game-speed",
             OfficialModulesCatalog.toSafeCsv(listOf(" hand-monitor ", "../evil", "HAND-MONITOR", "game-speed")),

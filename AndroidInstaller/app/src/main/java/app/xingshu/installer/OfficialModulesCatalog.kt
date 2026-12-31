@@ -26,7 +26,7 @@ object OfficialModulesCatalog {
     val ALL: List<OfficialModule> = listOf(
         OfficialModule("hand-monitor", "手牌监视", "局内实时查看合作局队友的手牌：点击左侧玩家栏的卡背即可展开牌面，也可以使用独立的悬浮窗", "对局信息"),
         OfficialModule("hand-organizer", "手牌整理", "在手牌上方显示手牌张数，以及攻、守、效各有几张，点击其中一类可以只看这一类；支持合并相同的牌、按类型排列，面板有书签、横条、浮标三种样式可选。只改变显示，不改变手牌的实际顺序（灵感致谢原作者 一路走来 / Glyceryl6）", "操作与画面"),
-        OfficialModule("action-assist", "行动辅助", "移动顶部目的地导航条（点一下预览、再点一下自动走到目的地）、镜头预览、遥控骰子/命运的指引手牌悬浮分色落点预览、移动按钮旁的移动速度加成、隐藏升星提示与自动跳店/放怪（默认关闭，按 O/K 开关）", "战术推演"),
+        OfficialModule("action-assist", "行动辅助", "全面行动寻路辅助：移动顶部目的地导航条（点一下预览，再点一下自动走到目的地）、镜头选点预览、遥控骰子/命运的指引手牌悬浮与选点分色落点预览、移动按钮旁的移动速度加成、隐藏升星提示，以及星币不够时自动离开卡牌、筹码、糖果和植物商店（默认开启，买得起任何一样时不会离开；可在星枢面板的「自动跳过」里关闭）", "战术推演"),
         OfficialModule("friend-watch", "好友一键观战", "好友与房间列表按需点击「观战」直进已开局房间（零后台串房探测），内置串房隔离与 RPC 异常护盾、自动跟随被点好友、房号/观战码直达与顶部安全退出条", "对局信息"),
         OfficialModule("battle-stats", "对局伤害统计", "局内实时统计各玩家输出、实际伤害、承伤、治疗、星币、转账（含商店代付与角色技能转账）与星枢综合评分；领奖台、赛跑、左栏拉开三种样式可切换，大小和位置可调，结算后可查看本局战报并保存图片", "对局信息"),
         OfficialModule("shop-tracker", "商店购牌追踪", "独立追踪 PVE/PVP/贩卖机/植物商店完整货架、已购卡牌与队友 ATM 转账记录；幽魂暗巷糖果机己方进店透视在售卡牌、森秋幻境植物商店展示可购卡池与建筑效果，他人逛店时在其手牌旁或屏幕右侧列出货架并标出购买的卡牌，弹窗可拖动、可调透明度，电脑上单击右键、手机上点“×”即可关闭", "对局信息"),
@@ -65,7 +65,9 @@ object OfficialModulesCatalog {
         OfficialModule("room-record-helper", "房间记录助手", "跨重启记忆并预填充建房模式、地图、难度、思考时间、剧情跳过与 1–6 位纯数字密码；提供最多 4 组「一键快捷建房」漫画预设条，并内置自定义房间房主「缺人不补人机直接开局」开关与等待房原生切换行（灵感致谢：AutoDifficulty / NoBotMod）", "快捷与娱乐"),
         OfficialModule("popup-skip-boost", "弹窗跳过加速", "冷启动一次性状态机：通过原生关闭回调自动跳过官方登录公告、等待 SDK 静默登录就绪后自动点击「开始游戏」，并在首进大厅时通用清理联动与推荐弹窗；完成后永久停机且绝不关闭信誉警告、支付与匹配确认弹窗（灵感致谢：AutoDismiss）", "快捷与娱乐"),
         OfficialModule("battle-profile", "局内查看主页", "对局、观战、回放与选人阶段直接打开任意真人玩家的官方个人主页，支持一键加好友、修改备注、拉黑、复制 UID 与查看生涯战绩；入口在对局菜单（Esc）的玩家名单和玩家属性窗里；局内自动隐藏播放回放、跳转进度与聊天等易中断战局的危险按钮", "对局信息"),
-        OfficialModule("skip-animation", "跳过动画", "跳过或极速快进局内冗长演出：含战斗对拼、受击顿帧、大招/Boss合体/轨道炮全屏视频、技能与事件等待、横幅停留、掷骰走棋与镜头瞬切；不改变全局倍速与思考倒计时，支持疾速/秒过/仅长演出三档与保护己方战斗", "操作与画面"),
+        OfficialModule("skip-animation", "跳过动画", "跳过或快进局内的冗长演出：进出战斗的过场、战斗对拼、大招与Boss合体视频、技能视频、开局和怪物登场、升星、掷骰走棋和镜头移动；打出的牌、骰子点数和事件结果会留出看清的时间。不改变全局倍速与思考倒计时，有只快进长的、全部快进、直接跳过三档，15 项演出可以逐项选择，也可以不跳过自己的战斗", "操作与画面"),
+        OfficialModule("chip-price", "筹码价格", "在地图的筹码商店下面标出你现在买一枚筹码要多少星币，星币不够时写出还差多少；每买一枚涨价和活动减价都会算进去，价格牌大小可以调整", "战术推演"),
+        OfficialModule("mission-panel", "任务面板", "在三处查看当前活动的任务进度：对局菜单（电脑按 Esc，手机点左上角的菜单），建房页“怪物信息”旁边的“任务”页签，以及等人的房间里房间号旁边的“任务”按钮。每条任务用一排格子表示次数，黄色是以前刷的，粉色是这一局打到的，空格是还差的，带星的格子有奖励；当前地图、模式或难度推进不了的会变灰，并写明原因，例如“要选极限”。只显示当前活动的任务，只读取进度，不代替玩家完成；电脑和手机都能用", "对局信息"),
         NATIVE_ANTI_CENSOR_MODULE,
     )
 
@@ -74,6 +76,10 @@ object OfficialModulesCatalog {
     private val FALLBACK_BY_ID: Map<String, OfficialModule> = ALL.associateBy { it.id }
 
     val CANONICAL_IDS: Set<String> = ALL.map { it.id }.toSet()
+
+    val DESKTOP_ONLY_IDS: Set<String> = setOf(
+        "bring-to-front",
+    )
 
     val RETIRED_IDS: Set<String> = setOf(
         "monster-action",
@@ -125,16 +131,16 @@ object OfficialModulesCatalog {
         val seen = LinkedHashSet<String>()
         for (mod in base) {
             val cleanId = mod.id.trim().lowercase(Locale.ROOT)
-            if (!isSafeId(cleanId) || RETIRED_IDS.contains(cleanId)) continue
+            if (!isSafeId(cleanId) || RETIRED_IDS.contains(cleanId) || DESKTOP_ONLY_IDS.contains(cleanId)) continue
             if (seen.add(cleanId)) {
                 result.add(if (cleanId == mod.id) mod else mod.copy(id = cleanId))
             }
         }
 
         for (ws in workshopMods) {
-            if (!ws.id.startsWith("xingshu.launcher.")) continue
+            if (!ws.id.startsWith("xingshu.launcher.") || !ws.androidInstallable) continue
             val slug = ws.id.removePrefix("xingshu.launcher.").trim().lowercase(Locale.ROOT)
-            if (!isSafeId(slug) || RETIRED_IDS.contains(slug) || !seen.add(slug)) continue
+            if (!isSafeId(slug) || RETIRED_IDS.contains(slug) || DESKTOP_ONLY_IDS.contains(slug) || !seen.add(slug)) continue
             result.add(
                 OfficialModule(
                     id = slug,
