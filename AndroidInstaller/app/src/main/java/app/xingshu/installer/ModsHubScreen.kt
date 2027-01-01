@@ -433,7 +433,7 @@ private fun MyModsListPane(
     var selectedGroup by remember { mutableStateOf("all") }
     var statusFilter by remember { mutableStateOf(ModuleStatusFilter.ALL) }
     var showMoreMenu by remember { mutableStateOf(false) }
-    var confirmRemoveMod by remember { mutableStateOf<InstalledModEntry?>(null) }
+    var confirmRemoveMod by remember { mutableStateOf<ManagedExternalMod?>(null) }
 
     val orderedMods = remember(controller.officialModules) {
         ModCatalogMeta.sortedStable(controller.officialModules)
@@ -449,7 +449,8 @@ private fun MyModsListPane(
         if (selectedGroup == "all") byStatusAndQuery
         else byStatusAndQuery.filter { ModCatalogMeta.groupOf(it).id == selectedGroup }
     }
-    val externalInstalled = controller.installedMods.filter { !it.isXspkgModule() }
+    val managedExternal = controller.managedExternalMods()
+    val enabledExternalCount = managedExternal.count { it.enabledInCurrentChannel }
     val groupFilters = remember(orderedMods) {
         buildList {
             add("all" to "全部 (${orderedMods.size})")
@@ -637,16 +638,16 @@ private fun MyModsListPane(
             }
         }
 
-        // 6. Installed Community & Local Mods
+        // 6. Installed & Cached Community / Local Mods (with ON/OFF Switch + Live Progress + Cross-Channel Reuse)
         item {
             Spacer(modifier = Modifier.height(6.dp))
             XsSectionHeader(
                 title = "社区与本地导入模组",
-                rightText = "${externalInstalled.size} 项",
+                rightText = if (managedExternal.isEmpty()) "0 项" else "已启 $enabledExternalCount / 共 ${managedExternal.size} 项",
             )
         }
 
-        if (externalInstalled.isEmpty()) {
+        if (managedExternal.isEmpty()) {
             item {
                 XsCard(contentPadding = PaddingValues(14.dp)) {
                     Row(
@@ -656,12 +657,12 @@ private fun MyModsListPane(
                     ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "尚未安装外部模组包",
+                                text = "尚未下载外部模组包",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = xs.text,
                             )
                             Text(
-                                text = "可前往「模组工坊」一键安装，或直接从手机本地导入 .zip / .xspkg。",
+                                text = "在「模组工坊」下载或本地导入后，会自动保存在本地库中，支持开关启停且切换官服渠道无需重新下载。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = xs.text3,
                             )
@@ -676,61 +677,124 @@ private fun MyModsListPane(
                 }
             }
         } else {
-            items(externalInstalled, key = { "ext_${it.id}_${it.sha256}" }) { entry ->
+            items(managedExternal, key = { "ext_${it.id}_${it.sha256}" }) { entry ->
                 val matchedWs = controller.workshopMods.firstOrNull {
                     it.id.equals(entry.id, ignoreCase = true) ||
                         (entry.name.isNotBlank() && it.name.equals(entry.name, ignoreCase = true))
                 }
                 val hasUpdate = matchedWs != null && controller.hasWorkshopModUpdate(matchedWs)
+                val progress = controller.modProgress
+                val isBusyThis = controller.modTaskBusy && progress.modId.equals(entry.id, ignoreCase = true)
+                val anyBusy = controller.modTaskBusy || controller.busy
+
                 XsCard(
                     cornerRadius = 16.dp,
                     contentPadding = PaddingValues(14.dp),
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = entry.name.ifBlank { entry.id },
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (entry.enabledInCurrentChannel) xs.text else xs.text2,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    if (hasUpdate) {
+                                        XsTag("有更新", tone = XsTagTone.Attention)
+                                    } else if (!entry.enabledInCurrentChannel && entry.hasLocalCache) {
+                                        XsTag("已缓存", tone = XsTagTone.Plain)
+                                    }
+                                }
                                 Text(
-                                    text = entry.name.ifBlank { entry.id },
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = xs.text,
-                                    maxLines = 1,
+                                    text = buildString {
+                                        if (entry.version.isNotBlank()) append("v${entry.version} · ")
+                                        append(entry.typeSummary())
+                                        if (entry.sizeBytes > 0L) {
+                                            append(" · ${PayloadDownloadManager.formatBytes(entry.sizeBytes)}")
+                                        }
+                                        if (!entry.enabledInCurrentChannel) {
+                                            append(
+                                                if (entry.hasLocalCache) " · 当前渠道未启用（开启即秒装）"
+                                                else " · 缓存已清理"
+                                            )
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = xs.text3,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                if (hasUpdate) XsTag("有更新", tone = XsTagTone.Attention)
                             }
-                            Text(
-                                text = buildString {
-                                    if (entry.version.isNotBlank()) append("v${entry.version} · ")
-                                    append(
-                                        when {
-                                            entry.isPluginMod() -> "社区 C# 插件"
-                                            entry.isSkinPack() -> "精细皮肤包 (${entry.declaredCount} 项)"
-                                            entry.isBundleMod() -> "模型/资源包 (${entry.bundleCount})"
-                                            else -> "卡面/贴图包 (${entry.modImgCount} 张)"
-                                        }
-                                    )
+                            if (hasUpdate && matchedWs != null) {
+                                XsButton(
+                                    text = if (isBusyThis) "更新中" else "更新",
+                                    onClick = { controller.pendingWorkshopPromptMod = matchedWs },
+                                    enabled = !anyBusy,
+                                    loading = isBusyThis,
+                                    style = XsButtonStyle.Primary,
+                                    compact = true,
+                                )
+                            }
+                            XsSwitch(
+                                checked = entry.enabledInCurrentChannel,
+                                enabled = !anyBusy && (entry.enabledInCurrentChannel || entry.hasLocalCache || (matchedWs != null && matchedWs.androidInstallable)),
+                                onCheckedChange = { next ->
+                                    controller.toggleExternalMod(entry, next)
                                 },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = xs.text3,
                             )
+                            IconButton(
+                                onClick = { confirmRemoveMod = entry },
+                                enabled = !anyBusy,
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = "彻底删除",
+                                    tint = if (anyBusy) xs.text3.copy(alpha = 0.4f) else xs.text3,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
-                        if (hasUpdate && matchedWs != null) {
-                            XsButton(
-                                text = "更新",
-                                onClick = { controller.pendingWorkshopPromptMod = matchedWs },
-                                style = XsButtonStyle.Primary,
-                                compact = true,
-                            )
-                        }
-                        IconButton(onClick = { confirmRemoveMod = entry }) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "卸载", tint = xs.text3)
+
+                        if (isBusyThis) {
+                            val frac = if (progress.total > 0L) {
+                                (progress.received.toFloat() / progress.total.toFloat()).coerceIn(0f, 1f)
+                            } else null
+                            val pctText = frac?.let { "${(it * 100f).toInt()}%" } ?: ""
+                            val detailText = buildString {
+                                append(progress.stage.ifBlank { "正在处理模组…" })
+                                if (progress.total > 0L) {
+                                    append(" · ${PayloadDownloadManager.formatBytes(progress.received)} / ${PayloadDownloadManager.formatBytes(progress.total)}")
+                                    if (pctText.isNotEmpty()) append(" ($pctText)")
+                                }
+                                if (progress.speed > 0L) {
+                                    append(" · ${PayloadDownloadManager.formatBytes(progress.speed)}/s")
+                                }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(
+                                    text = detailText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = xs.text2,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                XsStepProgressBar(progress = frac, onDark = false)
+                            }
                         }
                     }
                 }
@@ -743,7 +807,7 @@ private fun MyModsListPane(
     val toRemove = confirmRemoveMod
     if (toRemove != null) {
         XsDialog(
-            title = "卸载「${toRemove.name.ifBlank { toRemove.id }}」",
+            title = "彻底删除「${toRemove.name.ifBlank { toRemove.id }}」",
             onDismissRequest = { confirmRemoveMod = null },
             footer = {
                 Row(
@@ -757,10 +821,10 @@ private fun MyModsListPane(
                         compact = true,
                     )
                     XsButton(
-                        text = "确认卸载",
+                        text = "删除并清缓存",
                         onClick = {
                             confirmRemoveMod = null
-                            controller.removeInstalledMod(toRemove)
+                            controller.deleteExternalModPermanently(toRemove)
                         },
                         style = XsButtonStyle.Danger,
                         compact = true,
@@ -769,7 +833,11 @@ private fun MyModsListPane(
             },
         ) {
             Text(
-                text = "将移除该模组写入的文件，并自动还原其替换过的游戏原版资源（如有备份）。",
+                text = if (toRemove.enabledInCurrentChannel) {
+                    "将从当前游戏渠道移除此模组（如有原版备份自动还原），并同时删除本地复用缓存包。\n\n提示：如果只是想暂时关闭，或切换其他官服渠道继续复用，直接关闭右侧开关即可，无需删除。"
+                } else {
+                    "将从本地已下载模组库中删除此模组及其缓存安装包（下次使用需重新下载或导入）。"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = xs.text2,
             )
@@ -1392,7 +1460,18 @@ internal fun WorkshopModDetailScreen(
                 if (isDownloading) {
                     val p = controller.modProgress
                     val frac = if (p.total > 0L) (p.received.toFloat() / p.total.toFloat()).coerceIn(0f, 1f) else null
-                    Text(text = p.stage.ifBlank { "正在下载并校验…" }, style = MaterialTheme.typography.labelSmall, color = xs.text2)
+                    val pctText = frac?.let { "${(it * 100f).toInt()}%" } ?: ""
+                    val stageLine = buildString {
+                        append(p.stage.ifBlank { "正在下载并校验…" })
+                        if (p.total > 0L) {
+                            append(" · ${PayloadDownloadManager.formatBytes(p.received)} / ${PayloadDownloadManager.formatBytes(p.total)}")
+                            if (pctText.isNotEmpty()) append(" ($pctText)")
+                        }
+                        if (p.speed > 0L) {
+                            append(" · ${PayloadDownloadManager.formatBytes(p.speed)}/s")
+                        }
+                    }
+                    Text(text = stageLine, style = MaterialTheme.typography.labelSmall, color = xs.text2)
                     XsStepProgressBar(progress = frac, onDark = false)
                 }
                 Row(
@@ -1409,11 +1488,20 @@ internal fun WorkshopModDetailScreen(
                         compact = true,
                     )
                     if (activeMod.androidInstallable) {
+                        val isCachedLocally = remember(activeMod.sha256, activeMod.sizeBytes, controller.cacheBytes) {
+                            activeMod.sha256.isNotBlank() &&
+                                PayloadDownloadManager.hasCachedFile(
+                                    PayloadDownloadManager.cacheDir(context),
+                                    activeMod.sha256,
+                                    activeMod.sizeBytes,
+                                )
+                        }
                         val ctaText = when {
                             isDownloading -> "安装中…"
                             hasUpdate -> "立即更新"
                             switchingVersion -> "切换版本"
                             detailIsInstalled -> "重新安装"
+                            isCachedLocally -> "本地缓存秒装"
                             else -> "一键安装到手机"
                         }
                         XsButton(

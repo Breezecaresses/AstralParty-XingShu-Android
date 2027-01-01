@@ -290,6 +290,7 @@ internal class AppController(private val activity: Activity) {
     val officialModuleStates = mutableStateMapOf<String, String>()
     val legacyModuleIds = mutableStateListOf<String>()
     val installedMods = mutableStateListOf<InstalledModEntry>()
+    val downloadedModLibrary = mutableStateListOf<CachedModEntry>()
     var activeModuleCount by mutableIntStateOf(0)
     var totalModPngCount by mutableIntStateOf(0)
     var totalModBundleCount by mutableIntStateOf(0)
@@ -519,6 +520,8 @@ internal class AppController(private val activity: Activity) {
         activePresetId = prefs.getString(ModPresetStore.PREF_KEY_ACTIVE_ID, null)?.takeIf { id ->
             modPresets.any { it.id == id }
         }
+        downloadedModLibrary.clear()
+        downloadedModLibrary.addAll(DownloadedModLibraryStore.load(DownloadedModLibraryStore.storeFile(appContext.filesDir)))
         connectionPortInput = prefs.getString("connectionPort", "") ?: ""
         previewUpdates = prefs.getBoolean("previewUpdates", false)
 
@@ -2293,21 +2296,154 @@ internal class AppController(private val activity: Activity) {
         }
     }
 
-    fun removeInstalledMod(entry: InstalledModEntry) {
-        if (busy || modTaskBusy) return
+    private fun persistDownloadedModLibrary() {
+        val snapshot = downloadedModLibrary.toList()
+        val storeFile = DownloadedModLibraryStore.storeFile(appContext.filesDir)
+        workshopWorker.execute {
+            DownloadedModLibraryStore.save(storeFile, snapshot)
+        }
+    }
+
+    private fun upsertDownloadedModEntry(entry: CachedModEntry) {
+        val prev = downloadedModLibrary.firstOrNull { it.id.equals(entry.id, ignoreCase = true) }
+        val updated = DownloadedModLibraryStore.upsert(downloadedModLibrary.toList(), entry)
+        downloadedModLibrary.clear()
+        downloadedModLibrary.addAll(updated)
+        persistDownloadedModLibrary()
+        val oldSha = prev?.sha256?.lowercase(Locale.ROOT).orEmpty()
+        val newSha = entry.sha256.lowercase(Locale.ROOT)
+        if (oldSha.isNotEmpty() && oldSha != newSha) {
+            val stillUsed = downloadedModLibrary.any { it.sha256.equals(oldSha, ignoreCase = true) } ||
+                installedMods.any { it.sha256.equals(oldSha, ignoreCase = true) }
+            if (!stillUsed) {
+                val cacheDir = PayloadDownloadManager.cacheDir(appContext)
+                workshopWorker.execute {
+                    PayloadDownloadManager.deleteCachedHash(cacheDir, oldSha)
+                    activity.runOnUiThread {
+                        if (!disposed) refreshCacheBytes()
+                    }
+                }
+            }
+        }
+    }
+
+    fun managedExternalMods(): List<ManagedExternalMod> {
+        val cacheDir = PayloadDownloadManager.cacheDir(appContext)
+        // Touch cacheBytes so Compose recomposes cache status cleanly after downloads or cache cleanup
+        @Suppress("UNUSED_VARIABLE")
+        val _cacheTick = cacheBytes
+        return DownloadedModLibraryStore.mergeForDisplay(
+            installedInChannel = installedMods.toList(),
+            library = downloadedModLibrary.toList(),
+            hasCachedArchive = { sha, sz -> PayloadDownloadManager.hasCachedFile(cacheDir, sha, sz) },
+        )
+    }
+
+    fun toggleExternalMod(item: ManagedExternalMod, enable: Boolean) {
+        if (busy || modTaskBusy) {
+            toast("已有 Mod 操作正在进行中，请稍候。")
+            return
+        }
         if (!isPrivilegeReady()) {
             showConnectSheet = true
             toast("请先连接 Root、无线调试或 Shizuku。")
             return
         }
         val pkg = selectedPackageName
+        val label = item.name.ifBlank { item.id }
+        val cacheDir = PayloadDownloadManager.cacheDir(appContext)
+
+        if (!enable) {
+            if (!item.enabledInCurrentChannel) return
+            modTaskBusy = true
+            modProgress = ModProgressState(item.id, 0L, 0L, 0L, "正在停用 $label…")
+            worker.execute {
+                try {
+                    val respJson = withPrivilegeBlocking(
+                        { it.removeModPack(pkg, item.id) },
+                        { it.removeModPack(pkg, item.id) },
+                        { it.removeModPack(pkg, item.id) },
+                    )
+                    val parsed = MiniJson.parseObject(respJson)
+                    val listJson = withPrivilegeBlocking(
+                        { it.listInstalledMods(pkg) },
+                        { it.listInstalledMods(pkg) },
+                        { it.listInstalledMods(pkg) },
+                    )
+                    activity.runOnUiThread {
+                        modTaskBusy = false
+                        modProgress = ModProgressState()
+                        if (disposed) return@runOnUiThread
+                        applyListedMods(listJson)
+                        if (parsed["ok"] == true) {
+                            val restored = MiniJson.longField(parsed, "restoredBundles", 0L)
+                            val hasCache = PayloadDownloadManager.hasCachedFile(cacheDir, item.sha256, item.sizeBytes)
+                            val extra = buildString {
+                                if (restored > 0L) append("，已还原 $restored 个原版资源")
+                                if (hasCache) append("，已保留本地缓存可随时秒开")
+                            }
+                            toast("已停用「$label」$extra")
+                        } else {
+                            toast(MiniJson.stringField(parsed, "error").ifEmpty { "停用模组失败" })
+                        }
+                    }
+                } catch (e: Exception) {
+                    activity.runOnUiThread {
+                        modTaskBusy = false
+                        modProgress = ModProgressState()
+                        toast("停用失败：${e.message}")
+                    }
+                }
+            }
+            return
+        }
+
+        // Enabling: prefer verified local cache (zero re-download across game channels!)
         modTaskBusy = true
-        worker.execute {
+        modProgress = ModProgressState(item.id, 0L, item.sizeBytes, 0L, "正在校验本地缓存并启用 $label…")
+        workshopWorker.execute {
             try {
+                val cachedZip = PayloadDownloadManager.getCachedIfValid(cacheDir, item.sha256, item.sizeBytes)
+                if (cachedZip == null) {
+                    val wsMatch = workshopMods.firstOrNull {
+                        it.id.equals(item.id, ignoreCase = true) && it.androidInstallable
+                    }
+                    activity.runOnUiThread {
+                        modTaskBusy = false
+                        modProgress = ModProgressState()
+                        if (disposed) return@runOnUiThread
+                        if (wsMatch != null) {
+                            toast("本地缓存未找到，正在从工坊重新下载「$label」…")
+                            downloadAndInstallWorkshopMod(wsMatch)
+                        } else {
+                            toast("「$label」的本地缓存文件已缺失，请前往工坊重新下载或重新导入。")
+                        }
+                    }
+                    return@execute
+                }
+
+                activity.runOnUiThread {
+                    val sz = cachedZip.length()
+                    modProgress = ModProgressState(item.id, sz, sz, 0L, "正在从本地缓存写入 $label…")
+                }
+
+                val metaJson = MiniJson.stringify(
+                    mapOf(
+                        "id" to item.id,
+                        "name" to label,
+                        "version" to item.version,
+                        "sha256" to item.sha256,
+                        "installKind" to item.installKind,
+                    )
+                )
                 val respJson = withPrivilegeBlocking(
-                    { it.removeModPack(pkg, entry.id) },
-                    { it.removeModPack(pkg, entry.id) },
-                    { it.removeModPack(pkg, entry.id) },
+                    shizukuCall = { binder ->
+                        ParcelFileDescriptor.open(cachedZip, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                            binder.installModPack(pkg, metaJson, pfd)
+                        }
+                    },
+                    rootCall = { it.installModPack(pkg, metaJson, cachedZip) },
+                    adbCall = { it.installModPack(pkg, metaJson, cachedZip) },
                 )
                 val parsed = MiniJson.parseObject(respJson)
                 val listJson = withPrivilegeBlocking(
@@ -2317,32 +2453,166 @@ internal class AppController(private val activity: Activity) {
                 )
                 activity.runOnUiThread {
                     modTaskBusy = false
+                    modProgress = ModProgressState()
                     if (disposed) return@runOnUiThread
                     applyListedMods(listJson)
                     if (parsed["ok"] == true) {
-                        val restored = MiniJson.longField(parsed, "restoredBundles", 0L)
-                        val missing = MiniJson.longField(parsed, "missingBackups", 0L)
-                        val removedKind = MiniJson.stringField(parsed, "installKind")
-                        val removedFiles = MiniJson.longField(parsed, "removedFiles", 0L)
-                        val suffix = when {
-                            removedKind.equals("plugin_mod", ignoreCase = true) ->
-                                "（已移除 $removedFiles 个外部插件文件，重启游戏生效）"
-                            restored > 0L -> "（已无损还原 $restored 个原版资源包）"
-                            missing > 0L -> "（未找到部分原版备份，如资源未恢复可在游戏内点击资源修复）"
-                            else -> ""
-                        }
-                        toast("已卸载 Mod：${entry.name.ifEmpty { entry.id }}$suffix")
+                        val fileCount = MiniJson.longField(parsed, "fileCount", 0L).toInt()
+                        val installedKind = MiniJson.stringField(parsed, "installKind").ifEmpty { item.installKind }
+                        val modImgCount = MiniJson.longField(parsed, "modImgCount", 0L).toInt()
+                        val bundleCount = MiniJson.longField(parsed, "bundleCount", 0L).toInt()
+                        val pluginCount = MiniJson.longField(parsed, "pluginCount", 0L).toInt()
+                        val autoStatic = parsed["autoEnabledStaticPortraits"] == true
+                        upsertDownloadedModEntry(
+                            CachedModEntry(
+                                id = item.id,
+                                name = label,
+                                version = item.version,
+                                versionId = item.versionId,
+                                sha256 = item.sha256,
+                                sizeBytes = cachedZip.length(),
+                                installKind = installedKind,
+                                fileName = item.fileName,
+                                downloadUrl = item.downloadUrl,
+                                source = item.source,
+                                declaredCount = fileCount,
+                                modImgCount = modImgCount,
+                                bundleCount = bundleCount,
+                                pluginCount = pluginCount,
+                                savedAt = System.currentTimeMillis(),
+                            )
+                        )
+                        val staticHint = if (autoStatic) "，已自动开启「立绘替换」" else ""
+                        toast("已启用「$label」（本地缓存秒装 · $fileCount 项$staticHint）")
                     } else {
-                        toast(MiniJson.stringField(parsed, "error").ifEmpty { "卸载 Mod 失败" })
+                        toast("启用失败：${MiniJson.stringField(parsed, "error").ifEmpty { "未知错误" }}")
                     }
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
                     modTaskBusy = false
-                    toast("卸载失败：${e.message}")
+                    modProgress = ModProgressState()
+                    toast("启用「$label」失败：${e.message}")
                 }
             }
         }
+    }
+
+    fun deleteExternalModPermanently(item: ManagedExternalMod) {
+        if (busy || modTaskBusy) {
+            toast("已有 Mod 操作正在进行中，请稍候。")
+            return
+        }
+        val pkg = selectedPackageName
+        val label = item.name.ifBlank { item.id }
+        val cacheDir = PayloadDownloadManager.cacheDir(appContext)
+
+        // If only cached (not enabled in current channel), remove local vault entry & cache immediately without needing privilege
+        if (!item.enabledInCurrentChannel) {
+            val remaining = DownloadedModLibraryStore.remove(downloadedModLibrary.toList(), item.id)
+            downloadedModLibrary.clear()
+            downloadedModLibrary.addAll(remaining)
+            persistDownloadedModLibrary()
+            val sha = item.sha256.lowercase(Locale.ROOT)
+            val stillUsed = sha.isNotEmpty() && (
+                downloadedModLibrary.any { it.sha256.equals(sha, ignoreCase = true) } ||
+                    installedMods.any { it.sha256.equals(sha, ignoreCase = true) }
+                )
+            workshopWorker.execute {
+                if (sha.isNotEmpty() && !stillUsed) {
+                    PayloadDownloadManager.deleteCachedHash(cacheDir, sha)
+                }
+                activity.runOnUiThread {
+                    if (!disposed) {
+                        refreshCacheBytes()
+                        toast("已删除本地缓存模组：$label")
+                    }
+                }
+            }
+            return
+        }
+
+        if (!isPrivilegeReady()) {
+            showConnectSheet = true
+            toast("移除已启用模组前，请先连接 Root、无线调试或 Shizuku。")
+            return
+        }
+        modTaskBusy = true
+        modProgress = ModProgressState(item.id, 0L, 0L, 0L, "正在彻底移除 $label…")
+        worker.execute {
+            try {
+                val respJson = withPrivilegeBlocking(
+                    { it.removeModPack(pkg, item.id) },
+                    { it.removeModPack(pkg, item.id) },
+                    { it.removeModPack(pkg, item.id) },
+                )
+                val parsed = MiniJson.parseObject(respJson)
+                val listJson = withPrivilegeBlocking(
+                    { it.listInstalledMods(pkg) },
+                    { it.listInstalledMods(pkg) },
+                    { it.listInstalledMods(pkg) },
+                )
+                activity.runOnUiThread {
+                    modTaskBusy = false
+                    modProgress = ModProgressState()
+                    if (disposed) return@runOnUiThread
+                    applyListedMods(listJson)
+                    if (parsed["ok"] == true) {
+                        val remaining = DownloadedModLibraryStore.remove(downloadedModLibrary.toList(), item.id)
+                        downloadedModLibrary.clear()
+                        downloadedModLibrary.addAll(remaining)
+                        persistDownloadedModLibrary()
+                        val sha = item.sha256.lowercase(Locale.ROOT)
+                        val stillUsed = sha.isNotEmpty() && (
+                            downloadedModLibrary.any { it.sha256.equals(sha, ignoreCase = true) } ||
+                                installedMods.any { it.sha256.equals(sha, ignoreCase = true) }
+                            )
+                        if (sha.isNotEmpty() && !stillUsed) {
+                            workshopWorker.execute {
+                                PayloadDownloadManager.deleteCachedHash(cacheDir, sha)
+                                activity.runOnUiThread { if (!disposed) refreshCacheBytes() }
+                            }
+                        } else {
+                            refreshCacheBytes()
+                        }
+                        val restored = MiniJson.longField(parsed, "restoredBundles", 0L)
+                        val missing = MiniJson.longField(parsed, "missingBackups", 0L)
+                        val suffix = when {
+                            restored > 0L -> "（已无损还原 $restored 个原版资源并清理缓存）"
+                            missing > 0L -> "（已清理缓存；部分原版备份缺失，如未恢复请在游戏内修复资源）"
+                            else -> "（已移除文件并清理本地缓存）"
+                        }
+                        toast("已彻底删除「$label」$suffix")
+                    } else {
+                        toast(MiniJson.stringField(parsed, "error").ifEmpty { "移除 Mod 失败" })
+                    }
+                }
+            } catch (e: Exception) {
+                activity.runOnUiThread {
+                    modTaskBusy = false
+                    modProgress = ModProgressState()
+                    toast("移除失败：${e.message}")
+                }
+            }
+        }
+    }
+
+    fun removeInstalledMod(entry: InstalledModEntry) {
+        deleteExternalModPermanently(
+            ManagedExternalMod(
+                id = entry.id,
+                name = entry.name,
+                version = entry.version,
+                sha256 = entry.sha256,
+                installKind = entry.installKind,
+                declaredCount = entry.declaredCount,
+                presentCount = entry.presentCount,
+                modImgCount = entry.modImgCount,
+                bundleCount = entry.bundleCount,
+                pluginCount = entry.pluginCount,
+                enabledInCurrentChannel = true,
+            )
+        )
     }
 
     fun requestPickManualCoreBundle() {
@@ -2527,9 +2797,14 @@ internal class AppController(private val activity: Activity) {
                 }
                 val sha = PayloadDownloadManager.hex(digest.digest())
                 val cleanName = displayName.substringBeforeLast('.').ifBlank { "本地模组包" }
+                val modId = "local.${sha.take(12)}"
+                val cachedArchive = PayloadDownloadManager.storeVerifiedCopyToCache(cacheDir, tempFile, sha)
+                activity.runOnUiThread {
+                    modProgress = ModProgressState(modId, bytes, bytes, 0L, "正在校验并写入本地模组 $cleanName…")
+                }
                 val metaJson = MiniJson.stringify(
                     mapOf(
-                        "id" to "local.${sha.take(12)}",
+                        "id" to modId,
                         "name" to cleanName,
                         "version" to "1.0.0",
                         "sha256" to sha,
@@ -2538,37 +2813,60 @@ internal class AppController(private val activity: Activity) {
                 )
                 val respJson = withPrivilegeBlocking(
                     shizukuCall = { binder ->
-                        ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                        ParcelFileDescriptor.open(cachedArchive, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
                             binder.installModPack(pkg, metaJson, pfd)
                         }
                     },
-                    rootCall = { it.installModPack(pkg, metaJson, tempFile) },
-                    adbCall = { it.installModPack(pkg, metaJson, tempFile) },
+                    rootCall = { it.installModPack(pkg, metaJson, cachedArchive) },
+                    adbCall = { it.installModPack(pkg, metaJson, cachedArchive) },
                 )
                 val parsed = MiniJson.parseObject(respJson)
                 val listJson = withPrivilegeBlocking({ it.listInstalledMods(pkg) }, { it.listInstalledMods(pkg) }, { it.listInstalledMods(pkg) })
                 activity.runOnUiThread {
                     modTaskBusy = false
+                    modProgress = ModProgressState()
+                    refreshCacheBytes()
                     if (disposed) return@runOnUiThread
                     applyListedMods(listJson)
                     if (parsed["ok"] == true) {
-                        modsSubTab = "local"
+                        modsSubTab = "official"
                         val fileCount = MiniJson.longField(parsed, "fileCount", 0L)
                         val bundleCount = MiniJson.longField(parsed, "bundleCount", 0L)
                         val modImgCount = MiniJson.longField(parsed, "modImgCount", 0L)
                         val pluginCount = MiniJson.longField(parsed, "pluginCount", 0L)
                         val installedKind = MiniJson.stringField(parsed, "installKind")
+                        val autoStatic = parsed["autoEnabledStaticPortraits"] == true
+                        if (!installedKind.equals("xspkg", ignoreCase = true)) {
+                            upsertDownloadedModEntry(
+                                CachedModEntry(
+                                    id = modId,
+                                    name = cleanName,
+                                    version = "1.0.0",
+                                    sha256 = sha,
+                                    sizeBytes = bytes,
+                                    installKind = installedKind,
+                                    fileName = displayName,
+                                    source = "local",
+                                    declaredCount = fileCount.toInt(),
+                                    modImgCount = modImgCount.toInt(),
+                                    bundleCount = bundleCount.toInt(),
+                                    pluginCount = pluginCount.toInt(),
+                                    savedAt = System.currentTimeMillis(),
+                                )
+                            )
+                        }
+                        val staticHint = if (autoStatic) "，已自动开启「立绘替换」" else ""
                         val detail = when {
                             installedKind.equals("plugin_mod", ignoreCase = true) || pluginCount > 0L ->
                                 "已写入星枢外部插件目录（$pluginCount 个插件 · 共 $fileCount 项，重启游戏生效）"
                             installedKind.equals("skin_pack", ignoreCase = true) ->
-                                "已写入星枢精细皮肤目录（共 $fileCount 项，进游戏立绘/小人自动生效）"
+                                "已写入星枢精细皮肤目录（共 $fileCount 项$staticHint，进游戏立绘/小人自动生效）"
                             bundleCount > 0L && modImgCount > 0L ->
-                                "写入 $modImgCount 张立绘 + $bundleCount 个资源包"
+                                "写入 $modImgCount 张立绘 + $bundleCount 个资源包$staticHint"
                             bundleCount > 0L ->
                                 "替换 $bundleCount 个游戏资源包，已自动备份原版"
                             else ->
-                                "写入 $fileCount 个文件"
+                                "写入 $fileCount 个文件$staticHint"
                         }
                         toast("本地 Mod 导入成功：$cleanName（$detail）")
                     } else {
@@ -2578,6 +2876,7 @@ internal class AppController(private val activity: Activity) {
             } catch (e: Exception) {
                 activity.runOnUiThread {
                     modTaskBusy = false
+                    modProgress = ModProgressState()
                     toast("导入本地 Mod 失败：${e.message}")
                 }
             } finally {
@@ -3052,12 +3351,21 @@ internal class AppController(private val activity: Activity) {
 
     fun hasWorkshopModUpdate(mod: AndroidWorkshopClient.WorkshopMod): Boolean {
         if (!mod.androidInstallable || mod.isXspkgModule()) return false
-        val installed = findInstalledWorkshopMod(mod) ?: return false
+        val installed = findInstalledWorkshopMod(mod)
+        if (installed != null) {
+            return AndroidWorkshopClient.hasModUpdateForMod(
+                installed.version,
+                installed.sha256,
+                mod,
+                installed.isXspkgModule(),
+            )
+        }
+        val cached = downloadedModLibrary.firstOrNull { it.id.equals(mod.id, ignoreCase = true) } ?: return false
         return AndroidWorkshopClient.hasModUpdateForMod(
-            installed.version,
-            installed.sha256,
+            cached.version,
+            cached.sha256,
             mod,
-            installed.isXspkgModule(),
+            cached.isXspkgModule(),
         )
     }
 
@@ -3096,12 +3404,33 @@ internal class AppController(private val activity: Activity) {
                     }
                 }
 
+                // Immediately register in shared local library so even before enabling or switching channels,
+                // the downloaded archive is reusable without ever downloading again.
+                if (!mod.isXspkgModule()) {
+                    val baseCached = CachedModEntry(
+                        id = mod.id,
+                        name = mod.name,
+                        version = mod.version,
+                        versionId = mod.versionId,
+                        sha256 = mod.sha256,
+                        sizeBytes = if (mod.sizeBytes > 0L) mod.sizeBytes else zipFile.length(),
+                        installKind = mod.installKind,
+                        fileName = mod.fileName,
+                        downloadUrl = mod.downloadUrl,
+                        source = "workshop",
+                        savedAt = System.currentTimeMillis(),
+                    )
+                    activity.runOnUiThread {
+                        if (!disposed) upsertDownloadedModEntry(baseCached)
+                    }
+                }
+
                 if (!isPrivilegeReady()) {
                     activity.runOnUiThread {
                         modTaskBusy = false
                         modProgress = ModProgressState()
                         refreshCacheBytes()
-                        toast("已下载并校验「${mod.name}」。连接无线调试或 Shizuku 后点击即可装入游戏。")
+                        toast("已下载并保存「${mod.name}」至本地模组库。连接权限后打开开关即可免下载秒装。")
                     }
                     return@execute
                 }
@@ -3148,18 +3477,44 @@ internal class AppController(private val activity: Activity) {
                     applyListedMods(listJson)
                     if (parsed["ok"] == true) {
                         val fileCount = MiniJson.longField(parsed, "fileCount", 0L)
-                        val installedKind = MiniJson.stringField(parsed, "installKind")
+                        val installedKind = MiniJson.stringField(parsed, "installKind").ifEmpty { mod.installKind }
+                        val modImgCount = MiniJson.longField(parsed, "modImgCount", 0L).toInt()
+                        val bundleCount = MiniJson.longField(parsed, "bundleCount", 0L).toInt()
+                        val pluginCount = MiniJson.longField(parsed, "pluginCount", 0L).toInt()
+                        val autoStatic = parsed["autoEnabledStaticPortraits"] == true
+                        if (!mod.isXspkgModule() && !installedKind.equals("xspkg", ignoreCase = true)) {
+                            upsertDownloadedModEntry(
+                                CachedModEntry(
+                                    id = mod.id,
+                                    name = mod.name,
+                                    version = mod.version,
+                                    versionId = mod.versionId,
+                                    sha256 = mod.sha256,
+                                    sizeBytes = if (mod.sizeBytes > 0L) mod.sizeBytes else zipFile.length(),
+                                    installKind = installedKind,
+                                    fileName = mod.fileName,
+                                    downloadUrl = mod.downloadUrl,
+                                    source = "workshop",
+                                    declaredCount = fileCount.toInt(),
+                                    modImgCount = modImgCount,
+                                    bundleCount = bundleCount,
+                                    pluginCount = pluginCount,
+                                    savedAt = System.currentTimeMillis(),
+                                )
+                            )
+                        }
                         val pluginHint = if (installedKind.equals("plugin_mod", ignoreCase = true)) {
                             "，需安装星枢核心框架并重启游戏生效"
                         } else {
                             ""
                         }
+                        val staticHint = if (autoStatic) "，已自动开启「立绘替换」" else ""
                         reportSingleWorkshopDownloadAsync(mod.id, mod.versionId, mod.sizeBytes)
                         if (isUpdating) {
                             val verSuffix = if (mod.version.isNotBlank()) " v${mod.version}" else ""
-                            toast("更新成功：${mod.name}$verSuffix（共写入 $fileCount 项$pluginHint）")
+                            toast("更新成功：${mod.name}$verSuffix（共写入 $fileCount 项$staticHint$pluginHint）")
                         } else {
-                            toast("安装成功：${mod.name}（共写入 $fileCount 项$pluginHint）")
+                            toast("安装成功：${mod.name}（共写入 $fileCount 项$staticHint$pluginHint）")
                         }
                     } else {
                         toast("${if (isUpdating) "更新" else "安装"}未完成：${MiniJson.stringField(parsed, "error")}")
@@ -5019,11 +5374,17 @@ internal class AppController(private val activity: Activity) {
     }
 
     fun clearDownloadCache() {
+        val protectedHashes = DownloadedModLibraryStore.protectedSha256s(downloadedModLibrary.toList())
+        val keptCount = downloadedModLibrary.size
         worker.execute {
-            val freed = PayloadDownloadManager.clearCache(PayloadDownloadManager.cacheDir(appContext))
+            val freed = PayloadDownloadManager.clearCachePreserving(
+                PayloadDownloadManager.cacheDir(appContext),
+                protectedHashes,
+            )
             activity.runOnUiThread {
                 refreshCacheBytes()
-                toast("已清理缓存 ${PayloadDownloadManager.formatBytes(freed)}。")
+                val keptNote = if (keptCount > 0) "（已保留 $keptCount 个已下载模组的本地复用缓存）" else ""
+                toast("已清理冗余缓存 ${PayloadDownloadManager.formatBytes(freed)}$keptNote。")
             }
         }
     }
@@ -5156,6 +5517,49 @@ internal class AppController(private val activity: Activity) {
             }
             installedMods.clear()
             installedMods.addAll(parsed)
+
+            // Auto-backfill already-cached installed external mods into the shared local library
+            // so existing users upgrading immediately get ON/OFF switches & cross-channel reuse.
+            val cacheDir = PayloadDownloadManager.cacheDir(appContext)
+            var libraryChanged = false
+            var currentLib = downloadedModLibrary.toList()
+            for (inst in parsed) {
+                if (inst.isXspkgModule()) continue
+                val sha = inst.sha256.trim().lowercase(Locale.ROOT)
+                if (!PayloadDownloadManager.isValidSha256(sha)) continue
+                val cachedFile = PayloadDownloadManager.cacheFileForHash(cacheDir, sha)
+                if (!cachedFile.isFile) continue
+                val existing = currentLib.firstOrNull { it.id.equals(inst.id, ignoreCase = true) }
+                if (existing == null || !existing.sha256.equals(sha, ignoreCase = true)) {
+                    val wsMatch = workshopMods.firstOrNull { it.id.equals(inst.id, ignoreCase = true) }
+                    currentLib = DownloadedModLibraryStore.upsert(
+                        currentLib,
+                        CachedModEntry(
+                            id = inst.id,
+                            name = inst.name.ifBlank { existing?.name.orEmpty().ifBlank { inst.id } },
+                            version = inst.version.ifBlank { existing?.version.orEmpty() },
+                            versionId = existing?.versionId.orEmpty().ifBlank { wsMatch?.versionId.orEmpty() },
+                            sha256 = sha,
+                            sizeBytes = cachedFile.length(),
+                            installKind = inst.installKind.ifBlank { existing?.installKind.orEmpty() },
+                            fileName = existing?.fileName.orEmpty().ifBlank { wsMatch?.fileName.orEmpty() },
+                            downloadUrl = existing?.downloadUrl.orEmpty().ifBlank { wsMatch?.downloadUrl.orEmpty() },
+                            source = existing?.source ?: if (inst.id.startsWith("local.")) "local" else "workshop",
+                            declaredCount = inst.declaredCount,
+                            modImgCount = inst.modImgCount,
+                            bundleCount = inst.bundleCount,
+                            pluginCount = inst.pluginCount,
+                            savedAt = existing?.savedAt?.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                        )
+                    )
+                    libraryChanged = true
+                }
+            }
+            if (libraryChanged) {
+                downloadedModLibrary.clear()
+                downloadedModLibrary.addAll(currentLib)
+                persistDownloadedModLibrary()
+            }
         } catch (_: Exception) {
         }
     }

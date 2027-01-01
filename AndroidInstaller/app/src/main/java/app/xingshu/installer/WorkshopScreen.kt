@@ -1222,7 +1222,7 @@ private fun WorkshopModCard(
     val isCached = remember(mod.sha256, mod.sizeBytes, controller.cacheBytes) {
         mod.androidInstallable &&
             mod.sha256.isNotBlank() &&
-            PayloadDownloadManager.getCachedIfValid(cacheDir, mod.sha256, mod.sizeBytes) != null
+            PayloadDownloadManager.hasCachedFile(cacheDir, mod.sha256, mod.sizeBytes)
     }
     val progress = controller.modProgress
     val isDownloading = progress.modId == mod.id
@@ -1340,9 +1340,19 @@ private fun WorkshopModCard(
 
         if (isDownloading) {
             val frac = if (progress.total > 0L) (progress.received.toFloat() / progress.total.toFloat()).coerceIn(0f, 1f) else null
+            val pctText = frac?.let { "${(it * 100f).toInt()}%" } ?: ""
+            val speedText = if (progress.speed > 0L) " · ${PayloadDownloadManager.formatBytes(progress.speed)}/s" else ""
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(
-                    text = "${progress.stage} (${PayloadDownloadManager.formatBytes(progress.received)} / ${PayloadDownloadManager.formatBytes(progress.total)})",
+                    text = buildString {
+                        append(progress.stage)
+                        if (progress.total > 0L) {
+                            append(" (${PayloadDownloadManager.formatBytes(progress.received)} / ${PayloadDownloadManager.formatBytes(progress.total)}")
+                            if (pctText.isNotEmpty()) append(" · $pctText")
+                            append(")")
+                        }
+                        append(speedText)
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = xs.text2,
                 )
@@ -1364,12 +1374,15 @@ private fun WorkshopModCard(
             if (mod.androidInstallable) {
                 XsButton(
                     text = when {
+                        isDownloading -> "进行中…"
                         hasUpdate -> "更新"
                         isInstalled -> "重新安装"
+                        isCached -> "本地秒装"
                         else -> "下载并安装"
                     },
                     onClick = { controller.pendingWorkshopPromptMod = mod },
                     enabled = !controller.modTaskBusy && !controller.busy,
+                    loading = isDownloading,
                     style = if (hasUpdate) XsButtonStyle.Launch else XsButtonStyle.Primary,
                     leadingIcon = if (hasUpdate) Icons.Rounded.SystemUpdateAlt else Icons.Rounded.Download,
                     compact = true,

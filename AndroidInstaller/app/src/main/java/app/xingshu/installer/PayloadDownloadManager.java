@@ -433,16 +433,65 @@ final class PayloadDownloadManager {
         return total;
     }
 
+    static File storeVerifiedCopyToCache(File cacheDir, File sourceFile, String expectedSha256) throws IOException {
+        if (cacheDir == null || sourceFile == null || !sourceFile.isFile()) {
+            throw new IOException("待缓存文件不存在");
+        }
+        if (!isValidSha256(expectedSha256)) {
+            throw new IllegalArgumentException("无效的 SHA-256 校验值");
+        }
+        if (!cacheDir.isDirectory() && !cacheDir.mkdirs()) {
+            throw new IOException("无法创建缓存目录：" + cacheDir.getAbsolutePath());
+        }
+        File target = cacheFileForHash(cacheDir, expectedSha256);
+        if (target.isFile() && target.length() == sourceFile.length()) {
+            return target;
+        }
+        File tmp = new File(cacheDir, expectedSha256.toLowerCase(Locale.ROOT) + "." + System.nanoTime() + ".imp");
+        try {
+            copyFile(sourceFile, tmp);
+            if (target.exists() && !target.delete()) {
+                throw new IOException("无法替换已有缓存文件");
+            }
+            if (!tmp.renameTo(target)) {
+                copyFile(tmp, target);
+            }
+            return target;
+        } finally {
+            if (tmp.exists()) {
+                tmp.delete();
+            }
+        }
+    }
+
+    static boolean deleteCachedHash(File cacheDir, String sha256) {
+        if (cacheDir == null || !isValidSha256(sha256)) return false;
+        File target = cacheFileForHash(cacheDir, sha256);
+        return target.isFile() && target.delete();
+    }
+
     static long clearCache(File cacheDir) {
+        return clearCachePreserving(cacheDir, null);
+    }
+
+    static long clearCachePreserving(File cacheDir, java.util.Set<String> keepSha256s) {
         if (cacheDir == null || !cacheDir.isDirectory()) return 0L;
         File[] files = cacheDir.listFiles();
         if (files == null) return 0L;
         long freed = 0L;
         for (File f : files) {
-            if (f.isFile()) {
-                long len = f.length();
-                if (f.delete()) freed += len;
+            if (!f.isFile()) continue;
+            if (keepSha256s != null && !keepSha256s.isEmpty()) {
+                String name = f.getName().toLowerCase(Locale.ROOT);
+                if (name.endsWith(".bin") && name.length() == 68) {
+                    String hash = name.substring(0, 64);
+                    if (keepSha256s.contains(hash)) {
+                        continue;
+                    }
+                }
             }
+            long len = f.length();
+            if (f.delete()) freed += len;
         }
         return freed;
     }

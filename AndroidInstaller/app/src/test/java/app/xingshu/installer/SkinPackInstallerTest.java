@@ -74,6 +74,10 @@ public final class SkinPackInstallerTest {
         assertEquals(Boolean.TRUE, installResp.get("ok"));
         assertEquals("skin_pack", MiniJson.stringField(installResp, "installKind"));
         assertEquals(5L, MiniJson.longField(installResp, "fileCount", 0L));
+        assertEquals(Boolean.TRUE, installResp.get("autoEnabledStaticPortraits"));
+
+        File staticPortraitsModule = new File(filesRoot, "xingshu/plugins/xingshu.launcher.static-portraits.module");
+        assertTrue(staticPortraitsModule.isFile());
 
         File skinJson = new File(filesRoot, "xingshu/skins/murasame_115_v4/skin.json");
         File avatar = new File(filesRoot, "xingshu/skins/murasame_115_v4/textures/UT_Hero_ProfilePhoto_115.png");

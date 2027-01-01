@@ -1307,6 +1307,7 @@ final class InstallerEngine {
                 receipt.put("bundleCount", 0);
                 receipt.put("pluginCount", 0);
                 writeTextFileAtomic(existingSkinReceipt, MiniJson.stringify(receipt));
+                boolean autoEnabledStatic = ensureStaticPortraitsModuleEnabled(filesRoot);
 
                 Map<String, Object> resp = new LinkedHashMap<>();
                 resp.put("ok", Boolean.TRUE);
@@ -1316,6 +1317,7 @@ final class InstallerEngine {
                 resp.put("modImgCount", 0);
                 resp.put("bundleCount", 0);
                 resp.put("pluginCount", 0);
+                resp.put("autoEnabledStaticPortraits", autoEnabledStatic);
                 resp.put("modImgDir", skinsDir.getAbsolutePath());
                 return MiniJson.stringify(resp);
             }
@@ -1568,12 +1570,13 @@ final class InstallerEngine {
             // Extract modimg/*.png entries if present
             File modImgDir = new File(filesRoot, "modimg");
             List<String> installedModImgs = new ArrayList<>();
+            boolean autoEnabledStatic = false;
             if (!modImgEntryNames.isEmpty()) {
                 if (!modImgDir.isDirectory() && !modImgDir.mkdirs()) {
                     throw new IOException("无法创建游戏 modimg 目录：" + modImgDir.getAbsolutePath());
                 }
                 installedModImgs = extractModImgEntries(stagedZip, modImgDir, modImgEntryNames);
-                ensureStaticPortraitsModuleEnabled(filesRoot);
+                autoEnabledStatic = ensureStaticPortraitsModuleEnabled(filesRoot);
             }
 
             // Clean up stale modimg files from previous version of this mod that are not kept by other mods
@@ -1616,6 +1619,7 @@ final class InstallerEngine {
             resp.put("fileCount", installedModImgs.size() + newBundleRecords.size());
             resp.put("modImgCount", installedModImgs.size());
             resp.put("bundleCount", newBundleRecords.size());
+            resp.put("autoEnabledStaticPortraits", autoEnabledStatic);
             resp.put("modImgDir", modImgDir.getAbsolutePath());
             return MiniJson.stringify(resp);
         } catch (Exception e) {
@@ -2207,19 +2211,27 @@ final class InstallerEngine {
         }
     }
 
-    static void ensureStaticPortraitsModuleEnabled(File filesRoot) {
+    static boolean ensureStaticPortraitsModuleEnabled(File filesRoot) {
         try {
             File target = new File(filesRoot, "xingshu/plugins/xingshu.launcher.static-portraits.module");
             if (target.isFile() && hasValidModuleMarker(target, "static-portraits")) {
                 ensureWorldReadableTreeUpTo(target.getParentFile(), filesRoot);
                 ensureWorldReadableWritableFile(target);
-                return;
+                return false;
             }
             File dir = target.getParentFile();
             if (dir != null && !dir.isDirectory()) dir.mkdirs();
             ensureWorldReadableTreeUpTo(dir, filesRoot);
             writeTextFileAtomic(target, "xingshu-module-v1:static-portraits\n");
-        } catch (Exception ignored) { }
+            ensureWorldReadableWritableFile(target);
+            File disabled = new File(filesRoot, ".xingshu-mods/disabled-modules/xingshu.launcher.static-portraits.module");
+            if (disabled.isFile()) {
+                disabled.delete();
+            }
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     /**

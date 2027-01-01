@@ -298,7 +298,7 @@ final class CoreRuntimeSpec {
             if (!SAFE_MODULE_ID.matcher(id).matches()) {
                 throw new IOException("核心组件官方模块标识无效：" + id);
             }
-            if (name.isEmpty() || name.length() > 64 || description.length() > 256 || group.length() > 32) {
+            if (name.isEmpty() || name.length() > 64 || description.length() > 1024 || group.length() > 32) {
                 throw new IOException("核心组件官方模块元数据无效：" + id);
             }
             if (seen.add(id)) {
