@@ -8,7 +8,7 @@ import org.junit.Test
 class OfficialModulesCatalogTest {
     @Test
     fun allOfficialModulesMatchExpectedIdsAndSafeFormat() {
-        assertEquals(48, OfficialModulesCatalog.ALL.size)
+        assertEquals(49, OfficialModulesCatalog.ALL.size)
         val expected = listOf(
             "hand-monitor",
             "hand-organizer",
@@ -57,10 +57,11 @@ class OfficialModulesCatalogTest {
             "hero-tools",
             "mutator-aid",
             "quick-phrases",
+            "friend-chat",
             "original-artwork",
         )
         assertEquals(expected, OfficialModulesCatalog.ALL.map { it.id })
-        assertEquals(48, OfficialModulesCatalog.ALL.map { it.id }.distinct().size)
+        assertEquals(49, OfficialModulesCatalog.ALL.map { it.id }.distinct().size)
         OfficialModulesCatalog.ALL.forEach { mod ->
             assertTrue("Unsafe id: ${mod.id}", OfficialModulesCatalog.isSafeId(mod.id))
             assertTrue(mod.name.isNotBlank())
@@ -179,7 +180,11 @@ class OfficialModulesCatalogTest {
         assertTrue(byId.getValue("action-assist").description.contains("自动离开卡牌、筹码、糖果和植物商店"))
         assertTrue(byId.getValue("hero-tools").description.contains("邦妮"))
         assertTrue(byId.getValue("hero-tools").description.contains("艾玛"))
+        assertTrue(byId.getValue("hero-tools").description.contains("希罗"))
         assertFalse(ModuleReading.hasNewerDescription(byId.getValue("hero-tools")))
+        assertTrue(byId.getValue("friend-chat").description.contains("本局聊天"))
+        assertFalse(ModuleReading.hasNewerDescription(byId.getValue("friend-chat")))
+        assertFalse(ModuleReading.hasNewerDescription(byId.getValue("auto-praise")))
         assertFalse(byId.containsKey("bring-to-front"))
         assertEquals(
             "hand-monitor,game-speed",

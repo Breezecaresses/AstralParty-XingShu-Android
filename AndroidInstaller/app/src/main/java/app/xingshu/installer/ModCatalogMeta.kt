@@ -33,7 +33,7 @@ object ModCatalogMeta {
         "select-map-name" to ModuleCopy(Group.INFO, "选人地图|提示", "选人时显示本局的地图和模式"),
         "battle-profile" to ModuleCopy(Group.INFO, "局内查看|主页", "对局与选人时直接查看真人玩家个人主页，加好友、拉黑与查战绩"),
         "mission-panel" to ModuleCopy(Group.INFO, null, "在对局菜单、建房页和房间里查看活动任务还差多少"),
-        "hero-tools" to ModuleCopy(Group.INFO, null, "为某个角色单独做的功能。邦妮：隐匿调查阶段；艾玛：发牌页面小眼睛隐藏"),
+        "hero-tools" to ModuleCopy(Group.INFO, null, "为某个角色单独做的功能。邦妮：隐匿调查阶段；艾玛：发牌页面小眼睛隐藏；希罗：战斗中看进度"),
         "mutator-aid" to ModuleCopy(Group.INFO, null, "这一局的畸变会影响你当前的选择时，提前说明后果"),
 
         // 战斗推演
@@ -55,6 +55,7 @@ object ModCatalogMeta {
         "credit-guard" to ModuleCopy(Group.UTILITY, "信誉分|与车队", "显示信誉分和拔线率，支持拉黑和跟房"),
         "auto-thanks" to ModuleCopy(Group.UTILITY, "自动快捷|致谢", "收到赠牌、转账或治疗时自动致谢"),
         "quick-phrases" to ModuleCopy(Group.UTILITY, null, "一键喊“集火”，怪物和队友都行，短语列表里有更多句子可选"),
+        "friend-chat" to ModuleCopy(Group.UTILITY, null, "对局里点左上角菜单就能和这局的人、好友聊天"),
         "auto-praise" to ModuleCopy(Group.UTILITY, "结算|自动点赞", "结算时自动为选中的玩家点赞"),
         "color-nickname" to ModuleCopy(Group.UTILITY, "彩色动态|名字", "修复彩色昵称显示不全，支持动态配色"),
         "lazy-helper" to ModuleCopy(Group.UTILITY, null, "在大厅自动领取奖励、购买每日商品"),
