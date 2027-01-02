@@ -477,6 +477,27 @@ private fun MyModsListPane(
             )
         }
 
+        // 1b. Dedicated HarmonyOS quick banner when Huawei/HarmonyOS device is detected and privilege isn't connected
+        if ((controller.harmonyDeviceInfo.isHarmonyOrHuawei || controller.selectedPackageName.contains("huawei", ignoreCase = true)) && !controller.isPrivilegeReady()) {
+            item {
+                XsNoteBanner(
+                    title = if (controller.harmonyDeviceInfo.isHarmonyNextContainer) {
+                        "纯血鸿蒙 5 / NEXT（卓易通）专属安装"
+                    } else {
+                        "检测到华为 / 鸿蒙环境"
+                    },
+                    message = if (controller.harmonyDeviceInfo.isHarmonyNextContainer) {
+                        "卓易通无需无线调试或 Root：点击右侧打开鸿蒙引导，一键导出手动包并通过系统「文件管理」替换。"
+                    } else {
+                        "点击右侧查看华为 / 鸿蒙纯净模式放行、HarmonyOS 版本开启开发者选项及卓易通手动安装包引导。"
+                    },
+                    tone = XsNoteTone.Attention,
+                    actionLabel = "鸿蒙引导",
+                    onAction = { controller.openHarmonyGuide() },
+                )
+            }
+        }
+
         // 2. Legacy retired modules cleanup banner if present
         if (controller.legacyModuleIds.isNotEmpty()) {
             item {
@@ -1000,6 +1021,13 @@ private fun CompactCoreFrameworkStrip(
                             onClick = {
                                 onToggleMoreMenu(false)
                                 controller.requestPickManualCoreBundle()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("华为 / 鸿蒙系统安装引导（含导出手动包）", color = xs.text) },
+                            onClick = {
+                                onToggleMoreMenu(false)
+                                controller.openHarmonyGuide()
                             },
                         )
                         if (installed) {

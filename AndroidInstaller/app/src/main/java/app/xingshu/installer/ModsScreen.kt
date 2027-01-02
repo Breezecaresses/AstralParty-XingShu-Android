@@ -545,7 +545,14 @@ private fun CoreFrameworkCard(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                if (controller.selectedPackageName.contains("huawei", ignoreCase = true)) {
+                if (controller.selectedPackageName.contains("huawei", ignoreCase = true) || controller.harmonyDeviceInfo.isHarmonyOrHuawei) {
+                    XsButton(
+                        text = "华为 / 鸿蒙专属安装引导（含卓易通导出手动包）",
+                        onClick = { controller.openHarmonyGuide() },
+                        style = XsButtonStyle.Outline,
+                        compact = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     Text(
                         text = "鸿蒙兼容目录：${GamePackageCatalog.harmonyCompatFilesHint(controller.selectedPackageName)}",
                         style = MaterialTheme.typography.bodySmall,

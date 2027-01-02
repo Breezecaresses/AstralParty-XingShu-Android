@@ -350,6 +350,7 @@ internal fun XingShuMobileApp(controller: AppController) {
                                     verticalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     WirelessAdbAuthCard(controller)
+                                    HarmonyAuthGuideCard(controller)
                                 }
                             }
                         }
@@ -386,6 +387,7 @@ internal fun XingShuMobileApp(controller: AppController) {
                         RootAuthCard(controller)
                         WirelessAdbAuthCard(controller)
                         ShizukuAuthCard(controller)
+                        HarmonyAuthGuideCard(controller)
                         Spacer(modifier = Modifier.height(18.dp))
                     }
                 }

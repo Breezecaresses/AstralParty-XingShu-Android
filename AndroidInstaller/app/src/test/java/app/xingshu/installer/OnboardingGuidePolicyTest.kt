@@ -1,9 +1,15 @@
 package app.xingshu.installer
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.charset.StandardCharsets
+import java.util.zip.ZipInputStream
 
 class OnboardingGuidePolicyTest {
 
@@ -134,5 +140,142 @@ class OnboardingGuidePolicyTest {
                 isConnectedNow = true,
             )
         )
+    }
+
+    @Test
+    fun detectsHarmonyOs2To4AndHarmonyNextContainerSeparately() {
+        val hm4 = OnboardingGuidePolicy.detectHarmonyDevice(
+            manufacturer = "HUAWEI",
+            brand = "HUAWEI",
+            display = "ALN-AL00 4.2.0.155(C00E150R4P2)",
+            emuiVersion = "EmotionUI_14.0.0",
+            harmonyVersion = "4.2.0",
+            selectedPackage = "com.jxpd.feimo.huawei",
+        )
+        assertTrue(hm4.isHarmonyOrHuawei)
+        assertFalse(hm4.isHarmonyNextContainer)
+        assertEquals(HarmonyGuideGeneration.COMPAT_2_TO_4, hm4.defaultGeneration)
+        assertEquals("HarmonyOS 4.2.0", hm4.versionLabel)
+        assertEquals("com.jxpd.feimo.huawei", hm4.defaultTargetPackage)
+
+        val hmNext = OnboardingGuidePolicy.detectHarmonyDevice(
+            manufacturer = "HUAWEI",
+            brand = "HUAWEI",
+            display = "HarmonyOS 5.0.0",
+            emuiVersion = "",
+            harmonyVersion = "5.0.0.123",
+            extraHints = "zhuoyitong-compat",
+            selectedPackage = "",
+        )
+        assertTrue(hmNext.isHarmonyOrHuawei)
+        assertTrue(hmNext.isHarmonyNextContainer)
+        assertEquals(HarmonyGuideGeneration.NEXT_5_PLUS, hmNext.defaultGeneration)
+        assertEquals("com.jxpd.feimo.huawei", hmNext.defaultTargetPackage)
+
+        val droiOnly = OnboardingGuidePolicy.detectHarmonyDevice(
+            manufacturer = "generic",
+            brand = "generic",
+            display = "DROI_CONTAINER",
+            emuiVersion = "",
+            harmonyVersion = "",
+            extraHints = "droi easyabroad",
+            selectedPackage = "com.feimo.astralparty",
+        )
+        assertTrue(droiOnly.isHarmonyOrHuawei)
+        assertTrue(droiOnly.isHarmonyNextContainer)
+        assertEquals("com.feimo.astralparty", droiOnly.defaultTargetPackage)
+
+        val xiaomi = OnboardingGuidePolicy.detectHarmonyDevice(
+            manufacturer = "Xiaomi",
+            brand = "Redmi",
+            display = "OS2.0.100",
+            emuiVersion = "",
+            harmonyVersion = "",
+            selectedPackage = "com.feimo.astralparty",
+        )
+        assertFalse(xiaomi.isHarmonyOrHuawei)
+        assertFalse(xiaomi.isHarmonyNextContainer)
+
+        assertEquals(AuthGuideMethod.HARMONY_OS, AuthGuideMethod.fromId("harmony"))
+        assertEquals(
+            AuthGuideMethod.HARMONY_OS,
+            OnboardingGuidePolicy.recommendedAuthMethod(
+                useRoot = false,
+                rootConnected = false,
+                rootBinaryDetected = false,
+                rootManagerDetected = false,
+                useShizuku = false,
+                shizukuReady = false,
+                isHarmonyDevice = true,
+            ),
+        )
+        assertEquals(
+            AuthGuideMethod.ROOT,
+            OnboardingGuidePolicy.recommendedAuthMethod(
+                useRoot = true,
+                rootConnected = true,
+                rootBinaryDetected = true,
+                rootManagerDetected = true,
+                useShizuku = false,
+                shizukuReady = false,
+                isHarmonyDevice = true,
+            ),
+        )
+    }
+
+    @Test
+    fun harmonyManualBundleBuilderPacksCoreAllModularSwitchesAndReadme() {
+        val samplePayload = "UnityFS-test-harmony-core-payload".toByteArray(StandardCharsets.UTF_8)
+        val tmpBundle = File.createTempFile("xs-harmony-core-", ".bin")
+        try {
+            tmpBundle.writeBytes(samplePayload)
+            val baos = ByteArrayOutputStream()
+            val relPath = "com.unity.addressables/AssetBundles/4da1f23c112208b0f8df2a1327b4e4ce/17e1b6d405394b39e7d2b37c32e33ba5/__data"
+            val sha = "a".repeat(64)
+            val summary = HarmonyManualBundleBuilder.writeManualBundleZip(
+                output = baos,
+                candidateBundleFile = tmpBundle,
+                targetPackage = "com.jxpd.feimo.huawei",
+                runtimeVersion = "1.0.0-android-preview9.18",
+                gameVersion = "3.3.0",
+                resourceVersion = "232",
+                bundleRelativePath = relPath,
+                patchSha256 = sha,
+                modules = OfficialModulesCatalog.ALL,
+            )
+
+            assertEquals("XingShu_HarmonyOS_preview9.18.zip", HarmonyManualBundleBuilder.suggestedZipFileName("1.0.0-android-preview9.18"))
+            assertEquals("com.jxpd.feimo.huawei", summary.targetPackage)
+            assertEquals(OfficialModulesCatalog.ALL.size - 1, summary.moduleCount)
+            assertTrue(summary.zipBytes > samplePayload.size)
+
+            val entries = LinkedHashMap<String, ByteArray>()
+            ZipInputStream(ByteArrayInputStream(baos.toByteArray())).use { zis ->
+                while (true) {
+                    val entry = zis.nextEntry ?: break
+                    entries[entry.name] = zis.readBytes()
+                    zis.closeEntry()
+                }
+            }
+
+            assertArrayEquals(samplePayload, entries[HarmonyManualBundleBuilder.CORE_ENTRY_NAME])
+            assertTrue(entries.containsKey("xingshu/plugins/xingshu.launcher.hand-monitor.module"))
+            assertTrue(entries.containsKey("xingshu/plugins/xingshu.launcher.friend-chat.module"))
+            assertEquals(
+                "xingshu-module-v1:friend-chat\n",
+                String(entries["xingshu/plugins/xingshu.launcher.friend-chat.module"]!!, StandardCharsets.UTF_8),
+            )
+            assertFalse(entries.containsKey("xingshu/plugins/xingshu.launcher.original-artwork.module"))
+            assertFalse(entries.containsKey("xingshu/plugins/xingshu.launcher.bring-to-front.module"))
+
+            val readme = String(entries[HarmonyManualBundleBuilder.README_ENTRY_NAME]!!, StandardCharsets.UTF_8)
+            assertTrue(readme.contains("com.jxpd.feimo.huawei"))
+            assertTrue(readme.contains(relPath))
+            assertTrue(readme.contains(sha))
+            assertTrue(readme.contains("我的手机/兼容应用数据/android/data/com.jxpd.feimo.huawei/files"))
+            assertTrue(readme.contains("免权限直连热更新"))
+        } finally {
+            tmpBundle.delete()
+        }
     }
 }

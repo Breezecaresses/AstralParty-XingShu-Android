@@ -27,10 +27,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.HorizontalDivider
@@ -215,6 +218,33 @@ private fun OnboardingWelcomeBody(controller: AppController) {
         style = MaterialTheme.typography.bodySmall,
         color = xs.text3,
     )
+
+    if (controller.harmonyDeviceInfo.isHarmonyOrHuawei) {
+        XsNoteBanner(
+            title = if (controller.harmonyDeviceInfo.isHarmonyNextContainer) {
+                "检测到纯血鸿蒙 5 / NEXT（卓易通）环境"
+            } else {
+                "检测到华为 / 鸿蒙设备（${controller.harmonyDeviceInfo.versionLabel.ifBlank { "HarmonyOS" }}）"
+            },
+            message = if (controller.harmonyDeviceInfo.isHarmonyNextContainer) {
+                "卓易通无需无线调试或 Root 授权，可直接进入「鸿蒙专属引导」一键导出手动安装包并通过系统文件管理完成安装。"
+            } else {
+                "华为 / 鸿蒙系统有专属纯净模式放行、HarmonyOS 版本开发者选项及纯血鸿蒙卓易通手动包引导，推荐优先查看。"
+            },
+            tone = XsNoteTone.Attention,
+            actionLabel = "鸿蒙引导",
+            onAction = { controller.openHarmonyGuide() },
+        )
+    } else {
+        XsButton(
+            text = "华为 / 鸿蒙手机（含纯血鸿蒙 5 / NEXT）？查看鸿蒙单独引导",
+            onClick = { controller.openHarmonyGuide() },
+            style = XsButtonStyle.Quiet,
+            leadingIcon = Icons.Rounded.PhoneAndroid,
+            compact = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }
 
 @Composable
@@ -389,16 +419,16 @@ private fun OnboardingAuthorizeBody(controller: AppController) {
         color = xs.text,
     )
     Text(
-        text = "写游戏私有目录需要借设备上的高权限身份，三种方式任选其一（未 Root 手机推荐直接使用「无线调试」，无需额外安装其他软件）：",
+        text = "写游戏私有目录需要借设备上的高权限身份；普通安卓机推荐直接使用「无线调试」（免 Root），华为与纯血鸿蒙 5 / NEXT（卓易通）请直接切换至「鸿蒙引导」：",
         style = MaterialTheme.typography.bodyMedium,
         color = xs.text2,
     )
 
     val methods = AuthGuideMethod.entries
-    XsSegmentedControl(
-        items = methods.map { if (it == AuthGuideMethod.WIRELESS_ADB) "无线调试" else it.label },
-        selectedIndex = methods.indexOf(selectedMethod).coerceAtLeast(0),
-        onSelect = { idx -> controller.onboardingAuthMethod = methods[idx].id },
+    XsFilterStrip(
+        items = methods.map { it.id to it.label },
+        selectedKey = selectedMethod.id,
+        onSelect = { id -> controller.onboardingAuthMethod = id },
     )
 
     if (privReady) {
@@ -421,7 +451,7 @@ private fun OnboardingAuthorizeBody(controller: AppController) {
                 )
             }
         }
-    } else {
+    } else if (selectedMethod != AuthGuideMethod.HARMONY_OS) {
         XsNoteBanner(
             message = "还没有可用的提权：可以先往下走，但暂无法安装核心插件与功能模组。",
             tone = XsNoteTone.Attention,
@@ -432,6 +462,7 @@ private fun OnboardingAuthorizeBody(controller: AppController) {
         AuthGuideMethod.WIRELESS_ADB -> WirelessSplitScreenGuideSection(controller)
         AuthGuideMethod.SHIZUKU -> ShizukuGuideSection(controller)
         AuthGuideMethod.ROOT -> RootGuideSection(controller)
+        AuthGuideMethod.HARMONY_OS -> HarmonyGuideSection(controller)
     }
 }
 
@@ -920,6 +951,407 @@ private fun RootGuideSection(controller: AppController) {
 }
 
 @Composable
+internal fun HarmonyAuthGuideCard(controller: AppController) {
+    val xs = XsPalette
+    val info = controller.harmonyDeviceInfo
+    XsCard(
+        borderColor = if (info.isHarmonyOrHuawei) xs.pinkText else xs.line,
+        borderWidth = if (info.isHarmonyOrHuawei) 1.5.dp else 1.dp,
+        cornerRadius = 18.dp,
+        contentPadding = PaddingValues(14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            XsTileIcon(
+                icon = Icons.Rounded.PhoneAndroid,
+                size = 36.dp,
+                active = info.isHarmonyOrHuawei,
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "华为 / 鸿蒙系统专属引导",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = xs.text,
+                    )
+                    if (info.isHarmonyOrHuawei) {
+                        XsTag("当前设备", tone = XsTagTone.Pink)
+                    }
+                }
+                Text(
+                    text = if (info.isHarmonyNextContainer) {
+                        "检测到纯血鸿蒙 5 / NEXT（卓易通）：无需无线调试或 Root，支持一键导出手动安装包用文件管理替换。"
+                    } else {
+                        "涵盖鸿蒙 2–4 纯净模式放行 / 智慧多窗配对，以及纯血鸿蒙 5 / NEXT（卓易通）零权限手动包一键导出。"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = xs.text3,
+                )
+            }
+        }
+        XsButton(
+            text = "打开华为 / 鸿蒙单独引导",
+            onClick = { controller.openHarmonyGuide() },
+            style = if (info.isHarmonyOrHuawei) XsButtonStyle.Primary else XsButtonStyle.Outline,
+            compact = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun HarmonyGuideSection(controller: AppController) {
+    val xs = XsPalette
+    val gens = HarmonyGuideGeneration.entries
+    val selectedGen = HarmonyGuideGeneration.fromId(controller.harmonyGuideGen)
+    val info = controller.harmonyDeviceInfo
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (info.versionLabel.isNotBlank()) {
+            XsNoteBanner(
+                title = "已识别当前环境：${info.versionLabel}",
+                message = if (info.isHarmonyNextContainer) {
+                    "已默认切至「纯血鸿蒙 5 / NEXT」路线；如实际为鸿蒙 2–4 可在下方切换。"
+                } else {
+                    "请先在系统「设置 → 关于手机」核对鸿蒙大版本号，按对应代际选择下方指引。"
+                },
+                tone = XsNoteTone.Neutral,
+            )
+        }
+
+        XsSegmentedControl(
+            items = gens.map { it.label },
+            selectedIndex = gens.indexOf(selectedGen).coerceAtLeast(0),
+            onSelect = { idx -> controller.harmonyGuideGen = gens[idx].id },
+        )
+
+        when (selectedGen) {
+            HarmonyGuideGeneration.COMPAT_2_TO_4 -> Harmony2To4GuideCards(controller)
+            HarmonyGuideGeneration.NEXT_5_PLUS -> HarmonyNextContainerGuideCards(controller)
+        }
+    }
+}
+
+@Composable
+private fun Harmony2To4GuideCards(controller: AppController) {
+    val xs = XsPalette
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        GuideStepCard(
+            stepNumber = 1,
+            title = "放行纯净模式与外部来源安装包",
+            description = "更新星枢启动器 APK 时，若系统提示安全风险，可点击「了解风险 → 继续安装」；若按钮置灰，请前往「设置 → 系统和更新 → 纯净模式」关闭「增强防护」，并在「安全 → 更多安全设置」开启「外部来源应用下载」。",
+            actionLabel = "打开系统设置",
+            onAction = { controller.openSystemSettings() },
+        )
+
+        XsCard(cornerRadius = 18.dp, contentPadding = PaddingValues(14.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                StepNumberBadge(2)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "连点「HarmonyOS 版本」7 次并打开华为 ADB 开关",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = xs.text,
+                    )
+                    Text(
+                        text = "华为手机不是点「版本号」，而是点「HarmonyOS 版本」",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = xs.pinkText,
+                    )
+                }
+            }
+            Text(
+                text = "在「设置 → 关于手机」连续点击「HarmonyOS 版本」7 次，再进入「设置 → 系统和更新 → 开发人员选项」，务必同时开启：\n• 「USB 调试」\n• 「仅充电模式下允许 ADB 调试」（不开启会被系统拦截读写）",
+                style = MaterialTheme.typography.bodySmall,
+                color = xs.text2,
+            )
+            XsButton(
+                text = "打开「开发人员选项」",
+                onClick = { controller.openWirelessSettings() },
+                style = XsButtonStyle.Outline,
+                leadingIcon = Icons.Rounded.OpenInNew,
+                compact = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        XsCard(cornerRadius = 18.dp, contentPadding = PaddingValues(14.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                StepNumberBadge(3)
+                Text(
+                    text = "按机型是否有「无线调试」选择安装方式",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = xs.text,
+                )
+            }
+            NumberedGuideRow(
+                1,
+                "有「无线调试」开关（HarmonyOS 3.1 / 4.x 等）：从屏幕左/右边缘向内滑动并停顿，呼出华为「智慧多窗」侧边栏，把「星枢启动器」拖成悬浮窗或分屏，再点击下方按钮直接去无线调试配对。",
+            )
+            NumberedGuideRow(
+                2,
+                "没有「无线调试」开关（部分老版 HarmonyOS 2 / 3.0）：系统底层未提供无线配对，请用数据线连接电脑，打开 Windows 版星枢 Hub →「工具 → 安卓手机安装」一键写入游戏目录。",
+            )
+            XsButton(
+                text = "前往「无线调试」完成分屏配对",
+                onClick = { controller.onboardingAuthMethod = AuthGuideMethod.WIRELESS_ADB.id },
+                style = XsButtonStyle.Primary,
+                compact = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        XsNoteBanner(
+            title = "渠道与后续热更新说明",
+            message = "自动支持华为应用市场渠道（com.jxpd.feimo.huawei）与 TapTap 官服（com.feimo.astralparty）。首次装好核心插件后，游戏大厅内已内置免权限热更新，以后出新版本无需再次开启无线调试。",
+            tone = XsNoteTone.Neutral,
+        )
+    }
+}
+
+@Composable
+private fun HarmonyNextContainerGuideCards(controller: AppController) {
+    val xs = XsPalette
+    val activePkg = if (GamePackageCatalog.isValidPackageName(controller.harmonyTargetPackage)) {
+        controller.harmonyTargetPackage
+    } else {
+        GamePackageCatalog.HUAWEI_DEFAULT_PACKAGE
+    }
+    val relPath = controller.coreSpec.bundleRelativePath
+    val bundleDirPath = GamePackageCatalog.harmonyCompatBundleDir(activePkg, relPath)
+    val filesRootPath = GamePackageCatalog.harmonyCompatFilesHint(activePkg)
+    val pluginsPath = GamePackageCatalog.harmonyCompatPluginsPath(activePkg)
+    val shortVer = CoreRuntimeSpec.shortVersionLabel(controller.coreSpec.runtimeVersion)
+    val moduleCount = HarmonyManualBundleBuilder.modularOfficialIds(
+        controller.officialModules.ifEmpty { OfficialModulesCatalog.ALL }
+    ).size
+    val zipName = HarmonyManualBundleBuilder.suggestedZipFileName(controller.coreSpec.runtimeVersion)
+
+    val pkgOptions = buildList {
+        add(GamePackageCatalog.HUAWEI_DEFAULT_PACKAGE to "华为渠道")
+        add(GamePackageCatalog.DEFAULT_PACKAGE to "TapTap / 官服")
+        val sel = controller.selectedPackageName
+        if (GamePackageCatalog.isValidPackageName(sel)
+            && sel != GamePackageCatalog.HUAWEI_DEFAULT_PACKAGE
+            && sel != GamePackageCatalog.DEFAULT_PACKAGE
+        ) {
+            add(sel to GamePackageCatalog.classifyPackage(sel).label)
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        XsNoteBanner(
+            title = "纯血鸿蒙 5 / 6 / NEXT（卓易通）无需无线调试",
+            message = "卓易通兼容容器没有无线调试 / Shizuku / Root 权限，无需强行配对！鸿蒙自带的「文件管理」可直接读写兼容应用目录，按下方步骤纯手机 1 分钟完成安装。",
+            tone = XsNoteTone.Attention,
+        )
+
+        // Channel selector chips for dynamic paths & README
+        XsCard(cornerRadius = 16.dp, contentPadding = PaddingValues(14.dp)) {
+            Text(
+                text = "选择你的《吉星派对》渠道包名",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = xs.text,
+            )
+            XsFilterStrip(
+                items = pkgOptions,
+                selectedKey = activePkg,
+                onSelect = { controller.harmonyTargetPackage = it },
+            )
+            Text(
+                text = "当前包名：$activePkg（下方路径与导出的说明文档会自动同步）",
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                color = xs.text3,
+            )
+        }
+
+        // One-click zero-permission HarmonyOS manual bundle ZIP export card
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = xs.surface,
+            border = BorderStroke(1.5.dp, xs.outlineStrong.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(xs.raised)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = "一键导出鸿蒙手动安装包 (.zip)",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Black,
+                            ),
+                            color = xs.onRaised,
+                        )
+                        Text(
+                            text = "自动打包经 SHA-256 校验的核心 __data（$shortVer）+ 全部 $moduleCount 项官方模块开关（xingshu/plugins/*.module），免存储/ADB 权限。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = xs.onRaised2,
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (controller.harmonyExporting && controller.runtimeProgress.active) {
+                        val prog = controller.runtimeProgress
+                        val frac = if (prog.total > 0L) {
+                            (prog.received.toFloat() / prog.total.toFloat()).coerceIn(0f, 1f)
+                        } else null
+                        Text(
+                            text = prog.stage.ifBlank { "正在下载并校验星枢核心…" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = xs.text2,
+                        )
+                        XsStepProgressBar(progress = frac, onDark = false)
+                    }
+
+                    if (controller.harmonyExportStatus.isNotBlank()) {
+                        if (!controller.harmonyExportError && controller.harmonyExportPath.isNotBlank()) {
+                            Surface(
+                                color = xs.okBg,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, xs.okBorder),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = controller.harmonyExportStatus,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                        color = xs.okFg,
+                                    )
+                                    XsButton(
+                                        text = "复制压缩包文件名",
+                                        onClick = { controller.copyTextToClipboard("压缩包文件名", zipName) },
+                                        style = XsButtonStyle.Outline,
+                                        leadingIcon = Icons.Rounded.ContentCopy,
+                                        compact = true,
+                                    )
+                                }
+                            }
+                        } else {
+                            XsNoteBanner(
+                                message = controller.harmonyExportStatus,
+                                tone = if (controller.harmonyExportError) XsNoteTone.Error else XsNoteTone.Neutral,
+                            )
+                        }
+                    }
+
+                    XsButton(
+                        text = if (controller.harmonyExporting) "正在下载校验并导出压缩包…" else "一键导出鸿蒙手动安装包 (.zip)",
+                        onClick = { controller.exportHarmonyManualBundle(activePkg) },
+                        enabled = !controller.harmonyExporting && !controller.busy,
+                        loading = controller.harmonyExporting,
+                        style = XsButtonStyle.Primary,
+                        leadingIcon = Icons.Rounded.Download,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+
+        // Copyable dynamic paths card
+        XsCard(cornerRadius = 18.dp, contentPadding = PaddingValues(14.dp)) {
+            Text(
+                text = "鸿蒙「文件管理」目标路径（可一键复制）",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = xs.text,
+            )
+            HarmonyCopyPathBlock(
+                label = "① 核心 __data 替换目录（进入后替换同名 __data）",
+                path = bundleDirPath,
+                onCopy = { controller.copyTextToClipboard("核心替换目录", bundleDirPath) },
+            )
+            HarmonyCopyPathBlock(
+                label = "② 模块目录复制目标（把解压出的 xingshu 文件夹粘贴到此目录，形成 xingshu/plugins/*.module）",
+                path = filesRootPath,
+                onCopy = { controller.copyTextToClipboard("files 目录路径", filesRootPath) },
+            )
+            Text(
+                text = "校验参考：游戏 ${controller.coreSpec.gameVersion} · 资源 ${controller.coreSpec.resourceVersion} · SHA-256 ${controller.coreSpec.patchSha256.take(16)}…\n复制完成后模块目录应位于：$pluginsPath",
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                color = xs.text3,
+            )
+        }
+
+        // 5-step pure-HarmonyOS File Manager walkthrough
+        XsCard(cornerRadius = 18.dp, contentPadding = PaddingValues(14.dp)) {
+            Text(
+                text = "纯手机 5 步替换操作（鸿蒙自带「文件管理」）",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = xs.text,
+            )
+            NumberedGuideRow(1, "先打开《吉星派对》，完成官方资源更新并进入大厅一次，然后彻底划掉游戏后台。")
+            NumberedGuideRow(2, "点击上方「一键导出鸿蒙手动安装包 (.zip)」，打开鸿蒙自带「文件管理」，在「我的手机/兼容应用数据/Download/XingShu/」（或「我的手机/Download/XingShu/」）找到压缩包并原地解压。")
+            NumberedGuideRow(3, "打开上面「① 核心替换目录」，先把原有的 __data 复制一份到其他文件夹留作原版备份，再用解压出的 __data 覆盖同名文件。")
+            NumberedGuideRow(4, "把解压出的整个 xingshu 文件夹复制到上面「② files 目录」并选择合并覆盖（若漏掉这一步，进游戏只会有悬浮球而没有功能模块开关）。")
+            NumberedGuideRow(5, "重新启动《吉星派对》，进入大厅即可看到星枢悬浮球；后续出新版核心时，在游戏大厅弹窗直接点击即可免权限热更新，无需再手动替换！")
+        }
+    }
+}
+
+@Composable
+private fun HarmonyCopyPathBlock(
+    label: String,
+    path: String,
+    onCopy: () -> Unit,
+) {
+    val xs = XsPalette
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = xs.bg,
+        border = BorderStroke(1.dp, xs.line),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = xs.text2,
+            )
+            Text(
+                text = path,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                color = xs.text,
+            )
+            XsButton(
+                text = "复制路径",
+                onClick = onCopy,
+                style = XsButtonStyle.Quiet,
+                leadingIcon = Icons.Rounded.ContentCopy,
+                compact = true,
+            )
+        }
+    }
+}
+
+@Composable
 private fun OnboardingInstallCoreBody(controller: AppController) {
     val xs = XsPalette
     val selected = controller.selectedChannel()
@@ -1164,17 +1596,28 @@ internal fun OnboardingChecklistCard(
                     color = xs.text3,
                 )
                 if (!state.privilegeDone) {
-                    XsButton(
-                        text = "去授权（含分屏教程）",
-                        onClick = {
-                            controller.openOnboardingWizard(
-                                step = OnboardingGuideStep.AUTHORIZE.index,
-                                authMethod = AuthGuideMethod.WIRELESS_ADB.id,
-                            )
-                        },
-                        style = XsButtonStyle.Primary,
-                        compact = true,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        XsButton(
+                            text = "去授权（含分屏教程）",
+                            onClick = {
+                                controller.openOnboardingWizard(
+                                    step = OnboardingGuideStep.AUTHORIZE.index,
+                                    authMethod = AuthGuideMethod.WIRELESS_ADB.id,
+                                )
+                            },
+                            style = XsButtonStyle.Primary,
+                            compact = true,
+                        )
+                        XsButton(
+                            text = "鸿蒙单独引导",
+                            onClick = { controller.openHarmonyGuide() },
+                            style = XsButtonStyle.Outline,
+                            compact = true,
+                        )
+                    }
                 }
             }
         }

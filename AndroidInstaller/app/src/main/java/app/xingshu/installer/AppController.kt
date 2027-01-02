@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
@@ -16,11 +17,13 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.LruCache
@@ -253,6 +256,15 @@ internal class AppController(private val activity: Activity) {
     var showOnboardingWizard by mutableStateOf(false)
     var onboardingStep by mutableIntStateOf(0)
     var onboardingAuthMethod by mutableStateOf(AuthGuideMethod.WIRELESS_ADB.id)
+    var harmonyDeviceInfo by mutableStateOf(
+        OnboardingGuidePolicy.detectCurrentHarmonyDevice(GamePackageCatalog.DEFAULT_PACKAGE)
+    )
+    var harmonyGuideGen by mutableStateOf(harmonyDeviceInfo.defaultGeneration.id)
+    var harmonyTargetPackage by mutableStateOf(harmonyDeviceInfo.defaultTargetPackage)
+    var harmonyExporting by mutableStateOf(false)
+    var harmonyExportPath by mutableStateOf("")
+    var harmonyExportStatus by mutableStateOf("")
+    var harmonyExportError by mutableStateOf(false)
 
     private var connectMdns: AdbMdns? = null
     private var legacyConnectMdns: AdbMdns? = null
@@ -532,6 +544,9 @@ internal class AppController(private val activity: Activity) {
         scanOfflinePackages()
         refreshRootEnvironment()
         val preferRoot = prefs.getBoolean("preferRootMode", false)
+        harmonyDeviceInfo = OnboardingGuidePolicy.detectCurrentHarmonyDevice(selectedPackageName)
+        harmonyGuideGen = harmonyDeviceInfo.defaultGeneration.id
+        harmonyTargetPackage = harmonyDeviceInfo.defaultTargetPackage
         val previouslyPaired = prefs.getBoolean("wirelessPaired", false) ||
             !prefs.getString("connectionPort", "").isNullOrEmpty()
         onboardingAuthMethod = OnboardingGuidePolicy.recommendedAuthMethod(
@@ -541,6 +556,7 @@ internal class AppController(private val activity: Activity) {
             rootManagerDetected = rootManagerPackage != null,
             useShizuku = useShizuku,
             shizukuReady = remoteBinder != null,
+            isHarmonyDevice = harmonyDeviceInfo.isHarmonyOrHuawei,
         ).id
         if (OnboardingGuidePolicy.shouldAutoShowOnFirstLaunch(
                 completed = prefs.getBoolean("onboardingCompleted", false),
@@ -803,6 +819,8 @@ internal class AppController(private val activity: Activity) {
     fun selectChannel(packageName: String) {
         if (!GamePackageCatalog.isValidPackageName(packageName)) return
         selectedPackageName = packageName
+        harmonyDeviceInfo = OnboardingGuidePolicy.detectCurrentHarmonyDevice(packageName)
+        harmonyTargetPackage = packageName
         prefs.edit().putString("selectedPackageName", packageName).apply()
         if (isPrivilegeReady()) {
             inspectSelectedAsync()
@@ -1601,6 +1619,172 @@ internal class AppController(private val activity: Activity) {
             onboardingAuthMethod = AuthGuideMethod.fromId(authMethod).id
         }
         showOnboardingWizard = true
+    }
+
+    fun openHarmonyGuide(generation: HarmonyGuideGeneration? = null) {
+        showConnectSheet = false
+        val info = OnboardingGuidePolicy.detectCurrentHarmonyDevice(selectedPackageName)
+        harmonyDeviceInfo = info
+        harmonyTargetPackage = if (GamePackageCatalog.isValidPackageName(selectedPackageName)) {
+            selectedPackageName
+        } else {
+            info.defaultTargetPackage
+        }
+        harmonyGuideGen = (generation ?: info.defaultGeneration).id
+        onboardingStep = OnboardingGuideStep.AUTHORIZE.index
+        onboardingAuthMethod = AuthGuideMethod.HARMONY_OS.id
+        showOnboardingWizard = true
+    }
+
+    fun copyTextToClipboard(label: String, text: String) {
+        val board = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val copied = board != null && runCatching {
+            board.setPrimaryClip(ClipData.newPlainText(label, text))
+        }.isSuccess
+        toast(if (copied) "已复制$label" else "复制失败，请长按手动复制")
+    }
+
+    fun exportHarmonyManualBundle(targetPackage: String = harmonyTargetPackage) {
+        if (harmonyExporting) return
+        val validPkg = if (GamePackageCatalog.isValidPackageName(targetPackage)) {
+            targetPackage
+        } else {
+            GamePackageCatalog.HUAWEI_DEFAULT_PACKAGE
+        }
+        val modulesSnapshot = officialModules.ifEmpty { OfficialModulesCatalog.ALL }.toList()
+        harmonyTargetPackage = validPkg
+        harmonyExporting = true
+        harmonyExportError = false
+        harmonyExportStatus = "正在获取最新核心清单并校验文件…"
+        appendLog("开始导出华为鸿蒙手动安装包（目标渠道：$validPkg）")
+
+        workshopWorker.execute {
+            try {
+                val spec = resolveCoreSpecBlocking(false)
+                val cacheDir = PayloadDownloadManager.cacheDir(appContext)
+                val shortVer = CoreRuntimeSpec.shortVersionLabel(spec.runtimeVersion)
+                val candidateFile = PayloadDownloadManager.ensureDownloaded(
+                    cacheDir,
+                    spec.candidateUrl,
+                    spec.patchSha256,
+                    spec.candidateSize,
+                    "星枢核心 $shortVer",
+                ) { received, total, speed, stage ->
+                    activity.runOnUiThread {
+                        if (!disposed) {
+                            runtimeProgress = RuntimeProgressState(
+                                active = true,
+                                stage = stage,
+                                received = received,
+                                total = total,
+                                speed = speed,
+                            )
+                            harmonyExportStatus = stage
+                        }
+                    }
+                }
+
+                activity.runOnUiThread {
+                    if (!disposed) {
+                        harmonyExportStatus = "正在打包 __data 与全部官方模块开关…"
+                    }
+                }
+
+                val fileName = HarmonyManualBundleBuilder.suggestedZipFileName(spec.runtimeVersion)
+                val savedLocation: String
+                val summary: HarmonyManualBundleBuilder.BuildSummary
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val resolver = appContext.contentResolver
+                    val relativeDir = Environment.DIRECTORY_DOWNLOADS + "/XingShu"
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                        put(MediaStore.Downloads.MIME_TYPE, "application/zip")
+                        put(MediaStore.Downloads.RELATIVE_PATH, relativeDir)
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: throw IOException("系统拒绝写入下载目录，请稍后重试")
+                    try {
+                        val outStream = resolver.openOutputStream(uri, "w")
+                            ?: throw IOException("无法打开导出文件流")
+                        summary = HarmonyManualBundleBuilder.writeManualBundleZip(
+                            output = outStream,
+                            candidateBundleFile = candidateFile,
+                            targetPackage = validPkg,
+                            runtimeVersion = spec.runtimeVersion,
+                            gameVersion = spec.gameVersion,
+                            resourceVersion = spec.resourceVersion,
+                            bundleRelativePath = spec.bundleRelativePath,
+                            patchSha256 = spec.patchSha256,
+                            modules = modulesSnapshot,
+                        )
+                        val commit = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                        resolver.update(uri, commit, null, null)
+                    } catch (e: Exception) {
+                        runCatching { resolver.delete(uri, null, null) }
+                        throw e
+                    }
+                    savedLocation = "Download/XingShu/$fileName"
+                } else {
+                    val baseDir = appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                        ?: appContext.filesDir
+                    val outDir = File(baseDir, "XingShu")
+                    if (!outDir.isDirectory && !outDir.mkdirs()) {
+                        throw IOException("无法创建导出目录：${outDir.absolutePath}")
+                    }
+                    val dest = File(outDir, fileName)
+                    val tmp = File(outDir, "$fileName.${System.nanoTime()}.tmp")
+                    try {
+                        summary = HarmonyManualBundleBuilder.writeManualBundleZip(
+                            output = FileOutputStream(tmp),
+                            candidateBundleFile = candidateFile,
+                            targetPackage = validPkg,
+                            runtimeVersion = spec.runtimeVersion,
+                            gameVersion = spec.gameVersion,
+                            resourceVersion = spec.resourceVersion,
+                            bundleRelativePath = spec.bundleRelativePath,
+                            patchSha256 = spec.patchSha256,
+                            modules = modulesSnapshot,
+                        )
+                        if (dest.exists() && !dest.delete()) {
+                            throw IOException("无法覆盖旧的导出包")
+                        }
+                        if (!tmp.renameTo(dest)) {
+                            throw IOException("无法保存导出包")
+                        }
+                    } finally {
+                        if (tmp.exists()) tmp.delete()
+                    }
+                    savedLocation = dest.absolutePath
+                }
+
+                val sizeText = PayloadDownloadManager.formatBytes(summary.zipBytes)
+                val cacheSize = PayloadDownloadManager.getCacheTotalBytes(cacheDir)
+                activity.runOnUiThread {
+                    if (!disposed) {
+                        runtimeProgress = RuntimeProgressState()
+                        cacheBytes = cacheSize
+                        harmonyExporting = false
+                        harmonyExportError = false
+                        harmonyExportPath = savedLocation
+                        harmonyExportStatus = "已导出 $fileName（$sizeText，含 __data 与 ${summary.moduleCount} 项官方模块开关）。请打开鸿蒙「文件管理」，在「我的手机/兼容应用数据/$savedLocation」或「我的手机/$savedLocation」找到并解压。"
+                        toast("已导出鸿蒙手动安装包至 $savedLocation")
+                    }
+                }
+            } catch (e: Exception) {
+                val msg = e.message ?: "导出鸿蒙手动安装包失败"
+                activity.runOnUiThread {
+                    if (!disposed) {
+                        runtimeProgress = RuntimeProgressState()
+                        harmonyExporting = false
+                        harmonyExportError = true
+                        harmonyExportStatus = "导出失败：$msg"
+                        toast("导出失败：$msg")
+                    }
+                }
+            }
+        }
     }
 
     fun completeOnboardingWizard() {

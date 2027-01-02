@@ -91,6 +91,15 @@ internal fun ToolsScreen(controller: AppController) {
                 )
                 HorizontalDivider(thickness = 1.dp, color = xs.line)
                 XsHairlineRow(
+                    title = "华为 / 鸿蒙系统安装引导",
+                    subtitle = "鸿蒙 2–4 纯净模式与分屏配对指引，纯血鸿蒙 5 / NEXT（卓易通）免权限一键导出手动包",
+                    glyphPaths = XsGlyphs.forPage("phone"),
+                    trailingTag = if (controller.harmonyDeviceInfo.isHarmonyOrHuawei) "当前设备" else "专属引导",
+                    trailingTagTone = if (controller.harmonyDeviceInfo.isHarmonyOrHuawei) XsTagTone.Pink else XsTagTone.Plain,
+                    onClick = { controller.openHarmonyGuide() },
+                )
+                HorizontalDivider(thickness = 1.dp, color = xs.line)
+                XsHairlineRow(
                     title = "检查与反馈",
                     subtitle = "5 项环境自检、写反馈、导出诊断包与实时运行日志",
                     glyphPaths = XsGlyphs.forPage("diagnose"),

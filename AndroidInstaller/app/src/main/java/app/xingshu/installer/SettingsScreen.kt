@@ -517,6 +517,14 @@ private fun SettingsUpdateAndDiagSection(controller: AppController) {
                 )
             }
 
+            XsButton(
+                text = "华为 / 鸿蒙系统安装引导（含纯血鸿蒙 5 / NEXT）",
+                onClick = { controller.openHarmonyGuide() },
+                style = XsButtonStyle.Outline,
+                compact = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

@@ -38,6 +38,18 @@ public class GamePackageCatalogTest {
         assertEquals("华为 / 鸿蒙渠道", GamePackageCatalog.classifyPackage("com.jxpd.feimo.huawei").label);
         assertEquals("我的手机/兼容应用数据/android/data/com.jxpd.feimo.huawei/files",
             GamePackageCatalog.harmonyCompatFilesHint("com.jxpd.feimo.huawei"));
+        assertEquals(
+            "我的手机/兼容应用数据/android/data/com.jxpd.feimo.huawei/files/com.unity.addressables/AssetBundles/aaaa/bbbb/__data",
+            GamePackageCatalog.harmonyCompatTargetPath("com.jxpd.feimo.huawei", "com.unity.addressables/AssetBundles/aaaa/bbbb/__data")
+        );
+        assertEquals(
+            "我的手机/兼容应用数据/android/data/com.feimo.astralparty/files/com.unity.addressables/AssetBundles/aaaa/bbbb",
+            GamePackageCatalog.harmonyCompatBundleDir("com.feimo.astralparty", "/com.unity.addressables/AssetBundles/aaaa/bbbb/__data")
+        );
+        assertEquals(
+            "我的手机/兼容应用数据/android/data/com.jxpd.feimo.huawei/files/xingshu/plugins",
+            GamePackageCatalog.harmonyCompatPluginsPath("../bad")
+        );
         assertTrue(Arrays.asList(GamePackageCatalog.KNOWN_GAME_PACKAGES).contains("com.jxpd.feimo.huawei"));
         assertEquals("M4399", GamePackageCatalog.classifyPackage("com.jxpd.feimo.m4399").platform);
         assertEquals("OPPO", GamePackageCatalog.classifyPackage("com.jxpd.feimo.nearme.gamecenter").platform);

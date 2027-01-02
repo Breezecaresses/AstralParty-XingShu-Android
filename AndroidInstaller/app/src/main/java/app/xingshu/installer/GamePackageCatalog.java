@@ -13,6 +13,7 @@ import java.util.regex.Pattern;
 /** Package validation and multi-channel metadata shared between privileged engine and UI. */
 final class GamePackageCatalog {
     static final String DEFAULT_PACKAGE = "com.feimo.astralparty";
+    static final String HUAWEI_DEFAULT_PACKAGE = "com.jxpd.feimo.huawei";
     static final String[] KNOWN_GAME_PACKAGES = {
         "com.feimo.astralparty",
         "com.feimo.jxpd",
@@ -122,8 +123,32 @@ final class GamePackageCatalog {
 
     /** Human-readable HarmonyOS compatible-container path for Huawei / HarmonyOS file manager guidance. */
     static String harmonyCompatFilesHint(String pkg) {
-        String valid = isValidPackageName(pkg) ? pkg : "com.jxpd.feimo.huawei";
+        String valid = isValidPackageName(pkg) ? pkg : HUAWEI_DEFAULT_PACKAGE;
         return "我的手机/兼容应用数据/android/data/" + valid + "/files";
+    }
+
+    /** Full HarmonyOS compatible-container path to the core `__data` target file. */
+    static String harmonyCompatTargetPath(String pkg, String bundleRelativePath) {
+        String rel = bundleRelativePath == null ? "" : bundleRelativePath.trim();
+        while (rel.startsWith("/")) {
+            rel = rel.substring(1);
+        }
+        if (rel.isEmpty()) {
+            rel = PayloadSpec.RELATIVE;
+        }
+        return harmonyCompatFilesHint(pkg) + "/" + rel;
+    }
+
+    /** Parent folder inside HarmonyOS compatible-container where `__data` should be replaced. */
+    static String harmonyCompatBundleDir(String pkg, String bundleRelativePath) {
+        String full = harmonyCompatTargetPath(pkg, bundleRelativePath);
+        int slash = full.lastIndexOf('/');
+        return slash > 0 ? full.substring(0, slash) : full;
+    }
+
+    /** HarmonyOS compatible-container `xingshu/plugins` directory for `.module` switch markers. */
+    static String harmonyCompatPluginsPath(String pkg) {
+        return harmonyCompatFilesHint(pkg) + "/xingshu/plugins";
     }
 
     static File backupRoot(String pkg) throws IOException {
