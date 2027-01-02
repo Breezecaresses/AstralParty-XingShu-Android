@@ -647,6 +647,41 @@ private fun MyModsListPane(
             )
         }
 
+        val staticPortraitDeps = controller.activeStaticPortraitDependentMods()
+        if (controller.isPrivilegeReady() &&
+            staticPortraitDeps.isNotEmpty() &&
+            controller.officialModuleStates["static-portraits"] != "enabled"
+        ) {
+            item {
+                val sampleName = staticPortraitDeps.first().name.ifBlank { staticPortraitDeps.first().id }
+                XsNoteBanner(
+                    title = "「立绘替换」未开启，卡面/皮肤模组不会生效",
+                    message = "当前有 ${staticPortraitDeps.size} 个已装卡面/皮肤模组（如「$sampleName」）依赖官方模块「立绘替换」加载贴图。",
+                    tone = XsNoteTone.Attention,
+                    actionLabel = "立即开启",
+                    onAction = { controller.toggleOfficialModule("static-portraits", true) },
+                )
+            }
+        }
+
+        val cachedOffCount = managedExternal.count { !it.enabledInCurrentChannel && it.hasLocalCache }
+        if (cachedOffCount > 0) {
+            item {
+                val privReady = controller.isPrivilegeReady()
+                XsNoteBanner(
+                    title = "有 $cachedOffCount 个已下载模组尚未装入当前渠道",
+                    message = if (privReady) {
+                        "这些模组仅保存在本地缓存，尚未写入游戏目录；打开下方对应开关即可免下载秒装。"
+                    } else {
+                        "这些模组仅保存在本地缓存，尚未写入游戏目录；请先连接授权，再打开下方开关秒装。"
+                    },
+                    tone = XsNoteTone.Attention,
+                    actionLabel = if (!privReady) "去授权" else null,
+                    onAction = if (!privReady) { { controller.showConnectSheet = true } } else null,
+                )
+            }
+        }
+
         if (managedExternal.isEmpty()) {
             item {
                 XsCard(contentPadding = PaddingValues(14.dp)) {

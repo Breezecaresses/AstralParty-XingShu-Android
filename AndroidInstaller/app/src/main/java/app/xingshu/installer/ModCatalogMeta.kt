@@ -33,7 +33,7 @@ object ModCatalogMeta {
         "select-map-name" to ModuleCopy(Group.INFO, "选人地图|提示", "选人时显示本局的地图和模式"),
         "battle-profile" to ModuleCopy(Group.INFO, "局内查看|主页", "对局与选人时直接查看真人玩家个人主页，加好友、拉黑与查战绩"),
         "mission-panel" to ModuleCopy(Group.INFO, null, "在对局菜单、建房页和房间里查看活动任务还差多少"),
-        "hero-tools" to ModuleCopy(Group.INFO, null, "为某个角色单独做的功能。邦妮：显示隐匿调查到了哪个阶段"),
+        "hero-tools" to ModuleCopy(Group.INFO, null, "为某个角色单独做的功能。邦妮：隐匿调查阶段；艾玛：发牌页面小眼睛隐藏"),
         "mutator-aid" to ModuleCopy(Group.INFO, null, "这一局的畸变会影响你当前的选择时，提前说明后果"),
 
         // 战斗推演

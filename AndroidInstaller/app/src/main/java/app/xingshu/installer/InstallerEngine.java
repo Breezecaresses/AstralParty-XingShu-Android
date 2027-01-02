@@ -1318,6 +1318,7 @@ final class InstallerEngine {
                 resp.put("bundleCount", 0);
                 resp.put("pluginCount", 0);
                 resp.put("autoEnabledStaticPortraits", autoEnabledStatic);
+                resp.put("gameRunning", gameRunning);
                 resp.put("modImgDir", skinsDir.getAbsolutePath());
                 return MiniJson.stringify(resp);
             }
@@ -1325,6 +1326,8 @@ final class InstallerEngine {
             // Scan ZIP once for both modimg/*.png and com.unity.addressables/AssetBundles/<group>/<hash>/__data
             List<Map.Entry<String, String>> modImgEntryNames = new ArrayList<>();
             Map<String, String> bundleEntryNames = new LinkedHashMap<>();
+            boolean hasDesktopStandaloneEntries = false;
+            int skippedDesktopBundles = 0;
             try (ZipFile zip = openModZip(stagedZip)) {
                 Enumeration<? extends ZipEntry> scan = zip.entries();
                 int seen = 0;
@@ -1333,8 +1336,15 @@ final class InstallerEngine {
                     if (seen > MAX_MOD_ENTRIES * 2) throw new IOException("压缩包内文件过多");
                     ZipEntry entry = scan.nextElement();
                     if (entry.isDirectory()) continue;
+                    if (isDesktopStandaloneBundleEntry(entry.getName())) {
+                        hasDesktopStandaloneEntries = true;
+                    }
                     String bundleRel = sanitizeAssetBundleEntry(entry.getName());
                     if (bundleRel != null) {
+                        if (isDesktopOnlyBundleEntryPath(entry.getName())) {
+                            skippedDesktopBundles++;
+                            continue;
+                        }
                         if (bundleEntryNames.containsKey(bundleRel)) {
                             throw new IOException("压缩包内包含重复的资源目标：" + shortBundleRel(bundleRel));
                         }
@@ -1346,7 +1356,7 @@ final class InstallerEngine {
                         modImgEntryNames.add(new java.util.AbstractMap.SimpleEntry<>(entry.getName(), modImgRel));
                     }
                 }
-                if (modImgEntryNames.isEmpty() && bundleEntryNames.isEmpty()) {
+                if (modImgEntryNames.isEmpty() && bundleEntryNames.isEmpty() && !hasDesktopStandaloneEntries && skippedDesktopBundles == 0) {
                     Enumeration<? extends ZipEntry> fb = zip.entries();
                     while (fb.hasMoreElements()) {
                         ZipEntry entry = fb.nextElement();
@@ -1357,6 +1367,16 @@ final class InstallerEngine {
                         }
                     }
                 }
+            }
+
+            // Dual-platform archives (e.g. PC StandaloneWindows64 + Windows __data + PE modimg/*.png)
+            // must NEVER overwrite Android Unity Addressables with Windows-compiled __data bundles.
+            if (hasDesktopStandaloneEntries && !bundleEntryNames.isEmpty()) {
+                skippedDesktopBundles += bundleEntryNames.size();
+                bundleEntryNames.clear();
+            }
+            if ((hasDesktopStandaloneEntries || skippedDesktopBundles > 0) && modImgEntryNames.isEmpty()) {
+                throw new IOException("检测到该压缩包仅包含电脑端资源（PC / StandaloneWindows64），不适用于手机端；请在工坊安装手机端 (PE) 版本或导入含 modimg/*.png 的手机版压缩包。");
             }
 
             if (modImgEntryNames.isEmpty() && bundleEntryNames.isEmpty()) {
@@ -1619,7 +1639,9 @@ final class InstallerEngine {
             resp.put("fileCount", installedModImgs.size() + newBundleRecords.size());
             resp.put("modImgCount", installedModImgs.size());
             resp.put("bundleCount", newBundleRecords.size());
+            resp.put("skippedDesktopBundles", skippedDesktopBundles);
             resp.put("autoEnabledStaticPortraits", autoEnabledStatic);
+            resp.put("gameRunning", gameRunning);
             resp.put("modImgDir", modImgDir.getAbsolutePath());
             return MiniJson.stringify(resp);
         } catch (Exception e) {
@@ -2529,6 +2551,42 @@ final class InstallerEngine {
             }
         }
         return extracted;
+    }
+
+    /**
+     * Identifies ZIP paths explicitly scoped to desktop/Windows distributions (e.g. "PC端(Steam直接覆盖)/...",
+     * "StandaloneWindows64/...") so dual-platform community archives never overwrite Android bundles with PC data.
+     */
+    static boolean isDesktopOnlyBundleEntryPath(String rawEntryName) {
+        if (rawEntryName == null || rawEntryName.isEmpty()) return false;
+        String norm = rawEntryName.replace('\\', '/');
+        String[] parts = norm.split("/");
+        for (String seg : parts) {
+            if (seg.isEmpty()) continue;
+            String lower = seg.toLowerCase(Locale.ROOT);
+            if ("standalonewindows64".equals(lower)
+                    || "pc".equals(lower)
+                    || "windows".equals(lower)
+                    || lower.contains("pc端")
+                    || lower.contains("pc版")
+                    || lower.contains("电脑端")
+                    || lower.contains("steam直接覆盖")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean isDesktopStandaloneBundleEntry(String rawEntryName) {
+        if (rawEntryName == null || rawEntryName.isEmpty()) return false;
+        String norm = rawEntryName.replace('\\', '/');
+        String[] parts = norm.split("/");
+        for (String seg : parts) {
+            if ("standalonewindows64".equalsIgnoreCase(seg)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

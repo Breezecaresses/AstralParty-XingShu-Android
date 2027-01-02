@@ -232,6 +232,55 @@ public final class BundleModInstallerTest {
         assertEquals(shaLite, lite.sha256);
     }
 
+    @Test
+    public void skipsDesktopBundlesInDualPlatformArchiveAndRejectsPcOnlyArchive() throws Exception {
+        File filesRoot = tmp.newFolder("files-dual");
+        File backups = tmp.newFolder("backups-dual");
+        InstallerEngine engine = new InstallerEngine();
+
+        byte[] vanHero = fakeUnityFs("ANDROID-VANILLA-BUNDLE");
+        File heroTarget = writeTarget(filesRoot, HERO_REL, vanHero);
+
+        // 1. Dual-platform archive (like NunNan 全端整合版): PC端/__data + StandaloneWindows64/*.bundle + PE手机端/modimg/*.png
+        byte[] winBundle = fakeUnityFs("WINDOWS-PC-BUNDLE-DO-NOT-WRITE");
+        byte[] cardPng = fakePng("NUNNAN-HANDCARD-10001");
+        Map<String, byte[]> dualEntries = new LinkedHashMap<>();
+        dualEntries.put("PC端(Steam直接覆盖)/" + HERO_REL, winBundle);
+        dualEntries.put("PC端(Steam直接覆盖)/StandaloneWindows64/01c0ca41a5341ad4ad41448ad387827f.bundle", winBundle);
+        dualEntries.put("PE手机端(星枢)/modimg/UT_HandCard_10001.png", cardPng);
+        File dualZip = writeZip("nunnan-dual.zip", dualEntries);
+
+        Map<String, Object> dualRes = MiniJson.parseObject(engine.installModPackForRoot(
+            filesRoot, backups, CoreRuntimeSpec.embedded(), true,
+            metaJson("local.nunnan-dual", "NunNan 全端包", "1.7.0", sha256File(dualZip), ""),
+            dualZip));
+        assertEquals(Boolean.TRUE, dualRes.get("ok"));
+        assertEquals("modimg", MiniJson.stringField(dualRes, "installKind"));
+        assertEquals(1L, MiniJson.longField(dualRes, "modImgCount", 0L));
+        assertEquals(0L, MiniJson.longField(dualRes, "bundleCount", 0L));
+        assertEquals(1L, MiniJson.longField(dualRes, "skippedDesktopBundles", 0L));
+        assertEquals(Boolean.TRUE, dualRes.get("autoEnabledStaticPortraits"));
+        assertEquals(Boolean.TRUE, dualRes.get("gameRunning"));
+        // Android bundle must NOT be touched by Windows PC __data!
+        assertArrayEquals(vanHero, readBytes(heroTarget));
+        // PE modimg PNG + static-portraits marker must be installed cleanly!
+        assertArrayEquals(cardPng, readBytes(new File(filesRoot, "modimg/UT_HandCard_10001.png")));
+        assertTrue(new File(filesRoot, "xingshu/plugins/xingshu.launcher.static-portraits.module").isFile());
+
+        // 2. Root-level StandaloneWindows64 + Windows Addressables __data without modimg (like NunNan_Cards_v1.7_PC.zip)
+        Map<String, byte[]> pcOnlyEntries = new LinkedHashMap<>();
+        pcOnlyEntries.put("StandaloneWindows64/01c0ca41a5341ad4ad41448ad387827f.bundle", winBundle);
+        pcOnlyEntries.put(HERO_REL, winBundle);
+        File pcOnlyZip = writeZip("nunnan-pc-only.zip", pcOnlyEntries);
+
+        Map<String, Object> pcErr = MiniJson.parseObject(engine.installModPackForRoot(
+            filesRoot, backups, CoreRuntimeSpec.embedded(), false,
+            metaJson("local.nunnan-pc", "NunNan PC版", "1.7.0", sha256File(pcOnlyZip), ""),
+            pcOnlyZip));
+        assertTrue(MiniJson.stringField(pcErr, "error").contains("电脑端资源"));
+        assertArrayEquals(vanHero, readBytes(heroTarget));
+    }
+
     private static byte[] fakeUnityFs(String tag) {
         byte[] body = (tag + "-PADDING-0123456789ABCDEF0123456789ABCDEF").getBytes(StandardCharsets.UTF_8);
         byte[] out = new byte[8 + body.length];

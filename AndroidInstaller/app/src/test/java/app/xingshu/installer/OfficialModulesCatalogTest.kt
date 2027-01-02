@@ -177,6 +177,9 @@ class OfficialModulesCatalogTest {
         assertTrue(byId.getValue("action-assist").description.contains("点一下预览，再点一下自动走到目的地"))
         assertTrue(byId.getValue("action-assist").description.contains("命运的指引"))
         assertTrue(byId.getValue("action-assist").description.contains("自动离开卡牌、筹码、糖果和植物商店"))
+        assertTrue(byId.getValue("hero-tools").description.contains("邦妮"))
+        assertTrue(byId.getValue("hero-tools").description.contains("艾玛"))
+        assertFalse(ModuleReading.hasNewerDescription(byId.getValue("hero-tools")))
         assertFalse(byId.containsKey("bring-to-front"))
         assertEquals(
             "hand-monitor,game-speed",

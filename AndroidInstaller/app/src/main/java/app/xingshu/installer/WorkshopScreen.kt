@@ -1367,7 +1367,10 @@ private fun WorkshopModCard(
         ) {
             XsButton(
                 text = "详情",
-                onClick = { controller.workshopDetailMod = mod },
+                onClick = {
+                    controller.workshopDetailMod = mod
+                    controller.openSubPage(SubPage.WorkshopDetail(mod.id))
+                },
                 style = XsButtonStyle.Outline,
                 compact = true,
             )

@@ -291,6 +291,7 @@ internal class AppController(private val activity: Activity) {
     val legacyModuleIds = mutableStateListOf<String>()
     val installedMods = mutableStateListOf<InstalledModEntry>()
     val downloadedModLibrary = mutableStateListOf<CachedModEntry>()
+    private var pendingCachedModHintAfterConnect = false
     var activeModuleCount by mutableIntStateOf(0)
     var totalModPngCount by mutableIntStateOf(0)
     var totalModBundleCount by mutableIntStateOf(0)
@@ -486,6 +487,7 @@ internal class AppController(private val activity: Activity) {
                 shizukuStatusMessage = "Shizuku 特权服务已就绪。"
                 showConnectSheet = false
                 appendLog("Shizuku 授权通道已就绪（UserService）。")
+                pendingCachedModHintAfterConnect = true
                 scanPackagesAndInspect()
                 refreshInstalledModsAsync()
             }
@@ -980,7 +982,9 @@ internal class AppController(private val activity: Activity) {
                     applyScannedPackages(scanJson, spec)
                     applyListedMods(modJson)
                     showConnectSheet = false
-                    toast("Root 超级用户权限已授权")
+                    if (!notifyPendingCachedModsIfAny("Root 超级用户权限已授权")) {
+                        toast("Root 超级用户权限已授权")
+                    }
                 }
                 refreshCustomizeStateAsync()
             } catch (e: Exception) {
@@ -1327,6 +1331,7 @@ internal class AppController(private val activity: Activity) {
                     shizukuStatusMessage = "Shizuku 授权已就绪（直连模式 · UID $uid）。"
                     showConnectSheet = false
                     appendLog("Shizuku 直连授权通道已就绪（UID $uid）。")
+                    pendingCachedModHintAfterConnect = true
                     toast("Shizuku 已连接（直连模式）")
                     scanPackagesAndInspect()
                     refreshInstalledModsAsync()
@@ -1492,7 +1497,9 @@ internal class AppController(private val activity: Activity) {
                         showConnectSheet = false
                         wirelessStatusError = false
                         wirelessStatusMessage = "配对并连接无线调试成功（${adb.connectedHost()}:$connPort）。"
-                        toast("配对并连接无线调试成功（${adb.connectedHost()}:$connPort）")
+                        if (!notifyPendingCachedModsIfAny("配对并连接无线调试成功（${adb.connectedHost()}:$connPort）")) {
+                            toast("配对并连接无线调试成功（${adb.connectedHost()}:$connPort）")
+                        }
                     }
                 } else {
                     activity.runOnUiThread {
@@ -1570,7 +1577,9 @@ internal class AppController(private val activity: Activity) {
                     showConnectSheet = false
                     wirelessStatusError = false
                     wirelessStatusMessage = "无线调试已连接（${adb.connectedHost()}:$targetPort）。"
-                    toast("无线调试已连接（${adb.connectedHost()}:$targetPort）")
+                    if (!notifyPendingCachedModsIfAny("无线调试已连接（${adb.connectedHost()}:$targetPort）")) {
+                        toast("无线调试已连接（${adb.connectedHost()}:$targetPort）")
+                    }
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
@@ -1930,6 +1939,13 @@ internal class AppController(private val activity: Activity) {
         officialModuleStates[id] = if (enable) "enabled" else "disabled"
         activeModuleCount = officialModules.count { officialModuleStates[it.id] == "enabled" }
         pendingModuleToggles[id] = enable
+        if (id == "static-portraits" && !enable) {
+            val deps = activeStaticPortraitDependentMods()
+            if (deps.isNotEmpty()) {
+                val first = deps.first().name.ifBlank { deps.first().id }
+                toast("已关闭「立绘替换」：当前有 ${deps.size} 个卡面/皮肤模组（如「$first」）依赖它才能在游戏里显示。")
+            }
+        }
 
         pendingModuleFlushRunnable?.let { mainHandler.removeCallbacks(it) }
         val r = Runnable { flushPendingModuleToggles() }
@@ -2242,7 +2258,9 @@ internal class AppController(private val activity: Activity) {
                         applyOfficialModulesMap(parsed["officialModules"])
                         val restorePlan = ModuleReading.restorePlan(beforeActiveIds, currentEnabledOfficialIds())
                         val undoAction = if (!restorePlan.isEmpty) SnackbarAction("撤销") { applyModuleRestorePlan(restorePlan) } else null
-                        toast("已停用全部星枢官方功能模组（如需还原纯净原版可点击菜单还原核心）。", action = undoAction)
+                        val deps = activeStaticPortraitDependentMods()
+                        val depWarn = if (deps.isNotEmpty()) "注意：${deps.size} 个已装卡面/皮肤模组依赖「立绘替换」才能显示。" else ""
+                        toast("已停用全部星枢官方功能模组（${depWarn}如需还原纯净原版可点击菜单还原核心）。", action = undoAction)
                     } else {
                         toast(MiniJson.stringField(parsed, "error").ifEmpty { "卸载未完成" })
                     }
@@ -2325,6 +2343,28 @@ internal class AppController(private val activity: Activity) {
                 }
             }
         }
+    }
+
+    fun activeStaticPortraitDependentMods(): List<InstalledModEntry> =
+        installedMods.filter { !it.isXspkgModule() && (it.isSkinPack() || it.modImgCount > 0) }
+
+    fun cachedDisabledExternalModsCount(): Int =
+        managedExternalMods().count { !it.enabledInCurrentChannel && it.hasLocalCache }
+
+    private fun notifyPendingCachedModsIfAny(prefix: String = "授权已连接"): Boolean {
+        if (!isPrivilegeReady()) return false
+        val pendingCount = cachedDisabledExternalModsCount()
+        pendingCachedModHintAfterConnect = false
+        if (pendingCount <= 0) return false
+        toast(
+            "$prefix：检测到 $pendingCount 个已下载模组尚未装入当前渠道，请到「我的模组」打开开关秒装。",
+            action = SnackbarAction("去开启") {
+                clearSubPages()
+                activeTab = NavTab.MODS
+                modsSubTab = "official"
+            },
+        )
+        return true
     }
 
     fun managedExternalMods(): List<ManagedExternalMod> {
@@ -2463,6 +2503,8 @@ internal class AppController(private val activity: Activity) {
                         val bundleCount = MiniJson.longField(parsed, "bundleCount", 0L).toInt()
                         val pluginCount = MiniJson.longField(parsed, "pluginCount", 0L).toInt()
                         val autoStatic = parsed["autoEnabledStaticPortraits"] == true
+                        val runningNow = parsed["gameRunning"] == true || selectedChannel()?.running == true
+                        val isModImgOrSkin = installedKind.equals("skin_pack", ignoreCase = true) || modImgCount > 0
                         upsertDownloadedModEntry(
                             CachedModEntry(
                                 id = item.id,
@@ -2483,7 +2525,12 @@ internal class AppController(private val activity: Activity) {
                             )
                         )
                         val staticHint = if (autoStatic) "，已自动开启「立绘替换」" else ""
-                        toast("已启用「$label」（本地缓存秒装 · $fileCount 项$staticHint）")
+                        val restartHint = if (isModImgOrSkin && (runningNow || autoStatic || modImgCount > 0)) {
+                            "，如游戏正在运行，请重启游戏生效"
+                        } else {
+                            ""
+                        }
+                        toast("已启用「$label」（本地缓存秒装 · $fileCount 项$staticHint$restartHint）")
                     } else {
                         toast("启用失败：${MiniJson.stringField(parsed, "error").ifEmpty { "未知错误" }}")
                     }
@@ -2836,6 +2883,8 @@ internal class AppController(private val activity: Activity) {
                         val pluginCount = MiniJson.longField(parsed, "pluginCount", 0L)
                         val installedKind = MiniJson.stringField(parsed, "installKind")
                         val autoStatic = parsed["autoEnabledStaticPortraits"] == true
+                        val runningNow = parsed["gameRunning"] == true || selectedChannel()?.running == true
+                        val isModImgOrSkin = installedKind.equals("skin_pack", ignoreCase = true) || modImgCount > 0L
                         if (!installedKind.equals("xspkg", ignoreCase = true)) {
                             upsertDownloadedModEntry(
                                 CachedModEntry(
@@ -2856,17 +2905,22 @@ internal class AppController(private val activity: Activity) {
                             )
                         }
                         val staticHint = if (autoStatic) "，已自动开启「立绘替换」" else ""
+                        val restartHint = if (isModImgOrSkin && (runningNow || autoStatic || modImgCount > 0L)) {
+                            "，如游戏正在运行，请重启游戏生效"
+                        } else {
+                            ""
+                        }
                         val detail = when {
                             installedKind.equals("plugin_mod", ignoreCase = true) || pluginCount > 0L ->
                                 "已写入星枢外部插件目录（$pluginCount 个插件 · 共 $fileCount 项，重启游戏生效）"
                             installedKind.equals("skin_pack", ignoreCase = true) ->
-                                "已写入星枢精细皮肤目录（共 $fileCount 项$staticHint，进游戏立绘/小人自动生效）"
+                                "已写入星枢精细皮肤目录（共 $fileCount 项$staticHint$restartHint）"
                             bundleCount > 0L && modImgCount > 0L ->
-                                "写入 $modImgCount 张立绘 + $bundleCount 个资源包$staticHint"
+                                "写入 $modImgCount 张立绘 + $bundleCount 个资源包$staticHint$restartHint"
                             bundleCount > 0L ->
                                 "替换 $bundleCount 个游戏资源包，已自动备份原版"
                             else ->
-                                "写入 $fileCount 个文件$staticHint"
+                                "写入 $fileCount 个文件$staticHint$restartHint"
                         }
                         toast("本地 Mod 导入成功：$cleanName（$detail）")
                     } else {
@@ -3430,7 +3484,9 @@ internal class AppController(private val activity: Activity) {
                         modTaskBusy = false
                         modProgress = ModProgressState()
                         refreshCacheBytes()
-                        toast("已下载并保存「${mod.name}」至本地模组库。连接权限后打开开关即可免下载秒装。")
+                        pendingCachedModHintAfterConnect = true
+                        showConnectSheet = true
+                        toast("「${mod.name}」仅下载到本地缓存，尚未装入游戏！请先连接权限，再到「我的模组」打开开关即可秒装。")
                     }
                     return@execute
                 }
@@ -3482,6 +3538,8 @@ internal class AppController(private val activity: Activity) {
                         val bundleCount = MiniJson.longField(parsed, "bundleCount", 0L).toInt()
                         val pluginCount = MiniJson.longField(parsed, "pluginCount", 0L).toInt()
                         val autoStatic = parsed["autoEnabledStaticPortraits"] == true
+                        val runningNow = parsed["gameRunning"] == true || selectedChannel()?.running == true
+                        val isModImgOrSkin = installedKind.equals("skin_pack", ignoreCase = true) || modImgCount > 0
                         if (!mod.isXspkgModule() && !installedKind.equals("xspkg", ignoreCase = true)) {
                             upsertDownloadedModEntry(
                                 CachedModEntry(
@@ -3509,12 +3567,17 @@ internal class AppController(private val activity: Activity) {
                             ""
                         }
                         val staticHint = if (autoStatic) "，已自动开启「立绘替换」" else ""
+                        val restartHint = if (isModImgOrSkin && (runningNow || autoStatic || isUpdating || modImgCount > 0)) {
+                            "，如游戏正在运行，请重启游戏生效"
+                        } else {
+                            ""
+                        }
                         reportSingleWorkshopDownloadAsync(mod.id, mod.versionId, mod.sizeBytes)
                         if (isUpdating) {
                             val verSuffix = if (mod.version.isNotBlank()) " v${mod.version}" else ""
-                            toast("更新成功：${mod.name}$verSuffix（共写入 $fileCount 项$staticHint$pluginHint）")
+                            toast("更新成功：${mod.name}$verSuffix（共写入 $fileCount 项$staticHint$restartHint$pluginHint）")
                         } else {
-                            toast("安装成功：${mod.name}（共写入 $fileCount 项$staticHint$pluginHint）")
+                            toast("安装成功：${mod.name}（共写入 $fileCount 项$staticHint$restartHint$pluginHint）")
                         }
                     } else {
                         toast("${if (isUpdating) "更新" else "安装"}未完成：${MiniJson.stringField(parsed, "error")}")
@@ -5560,6 +5623,9 @@ internal class AppController(private val activity: Activity) {
                 downloadedModLibrary.addAll(currentLib)
                 persistDownloadedModLibrary()
             }
+            if (pendingCachedModHintAfterConnect && isPrivilegeReady()) {
+                notifyPendingCachedModsIfAny()
+            }
         } catch (_: Exception) {
         }
     }
@@ -5745,7 +5811,13 @@ internal class AppController(private val activity: Activity) {
                             preserveNativeAntiCensor = finalPreserve,
                         )
                     }
-                    toast("已应用方案「${preset.name}」")
+                    val disabledStatic = toDisable.contains("static-portraits")
+                    val deps = if (disabledStatic) activeStaticPortraitDependentMods() else emptyList()
+                    if (deps.isNotEmpty()) {
+                        toast("已应用方案「${preset.name}」（注意：此方案关闭了「立绘替换」，${deps.size} 个卡面/皮肤模组将暂时不显示）")
+                    } else {
+                        toast("已应用方案「${preset.name}」")
+                    }
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
